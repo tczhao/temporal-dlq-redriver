@@ -32,3 +32,16 @@ jobs:
         run: go test -race -count=1 ./...
       - name: build
         run: go build ./...
+
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: helm lint
+        run: helm lint deploy/chart
+      - name: helm template
+        run: helm template deploy/chart --set serviceMonitor.enabled=true,networkPolicy.enabled=true,networkPolicy.scrapeNamespace=monitoring,secretName=temporal-dlq-redriver,tls.ca=ca.crt,tokenFile=token
+      - name: promtool
+        run: docker run --rm -v "$PWD/deploy/alerts:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 check rules /rules/temporal-dlq-redriver.rules.yaml

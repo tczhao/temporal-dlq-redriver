@@ -1,0 +1,16 @@
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "temporal-dlq-redriver.labels" . | nindent 4 }}
+spec:
+  # The example lane-down alert matches job="temporal-dlq-redriver", whatever the release name.
+  jobLabel: app.kubernetes.io/name
+  selector:
+    matchLabels:
+      {{- include "temporal-dlq-redriver.labels" . | nindent 6 }}
+  endpoints:
+    - port: metrics
+{{- end }}

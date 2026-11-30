@@ -1,0 +1,38 @@
+groups:
+  - name: temporal-dlq-redriver
+    rules:
+      # Use dlq_writes_total where the server's metrics reporter adds the suffix.
+      - alert: TemporalDLQNewParksNotCleared
+        expr: sum by (task_category) (increase(dlq_writes{task_category=~"transfer|timer|visibility"}[6h] offset 20m)) > 0 unless on (task_category) max by (task_category) (temporal_dlq_rows) == 0
+        labels:
+          severity: warning
+        annotations:
+          summary: New parks not cleared
+      - alert: TemporalDLQOldRows
+        expr: max(temporal_dlq_escalated_rows{reason="old"}) > 0 and on () max(temporal_dlq_info{mode="auto"}) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Old rows
+      - alert: TemporalDLQNeedsAPerson
+        expr: max by (reason) (temporal_dlq_escalated_rows{reason!="old"}) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: Needs a person
+      - alert: TemporalDLQLaneDown
+        expr: time() - max(temporal_dlq_last_probe_timestamp_seconds) > 900 or max(up{job="temporal-dlq-redriver"}) == 0 or absent(up{job="temporal-dlq-redriver"})
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Lane down
+      - alert: TemporalDLQHeld
+        expr: max by (reason) (temporal_dlq_holds{reason!="quiet"}) == 1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: Held

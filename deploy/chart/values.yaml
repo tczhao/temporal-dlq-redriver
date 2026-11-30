@@ -1,0 +1,40 @@
+image:
+  repository: ghcr.io/tczhao/temporal-dlq-redriver
+  # Empty means the chart's appVersion.
+  tag: ""
+  digest: ""
+
+mode: dry-run
+
+address: ""
+insecure: false
+# ca, cert and key name files in the Secret.
+tls:
+  ca: ""
+  cert: ""
+  key: ""
+  serverName: ""
+# Names a file in the Secret.
+tokenFile: ""
+# An existing Secret, mounted read-only at /etc/temporal-dlq-redriver. The
+# chart never creates one.
+secretName: ""
+
+extraArgs: []
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 128Mi
+
+metricsPort: 9090
+
+serviceMonitor:
+  enabled: false
+
+networkPolicy:
+  enabled: false
+  # The namespace Prometheus scrapes from.
+  scrapeNamespace: ""

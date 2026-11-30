@@ -1,0 +1,76 @@
+{{- $dir := "/etc/temporal-dlq-redriver/" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "temporal-dlq-redriver.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "temporal-dlq-redriver.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "temporal-dlq-redriver.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: temporal-dlq-redriver
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}{{ with .Values.image.digest }}@{{ . }}{{ end }}"
+          args:
+            - run
+            - {{ print "--address=" .Values.address | quote }}
+            - {{ print "--mode=" .Values.mode | quote }}
+            - {{ print "--metrics-addr=:" .Values.metricsPort | quote }}
+            {{- if .Values.insecure }}
+            - --insecure
+            {{- end }}
+            {{- with .Values.tls.ca }}
+            - {{ print "--tls-ca=" $dir . | quote }}
+            {{- end }}
+            {{- with .Values.tls.cert }}
+            - {{ print "--tls-cert=" $dir . | quote }}
+            {{- end }}
+            {{- with .Values.tls.key }}
+            - {{ print "--tls-key=" $dir . | quote }}
+            {{- end }}
+            {{- with .Values.tls.serverName }}
+            - {{ print "--tls-server-name=" . | quote }}
+            {{- end }}
+            {{- with .Values.tokenFile }}
+            - {{ print "--token-file=" $dir . | quote }}
+            {{- end }}
+            {{- with .Values.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.metricsPort }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          {{- with .Values.secretName }}
+          volumeMounts:
+            - name: secret
+              mountPath: {{ $dir }}
+              readOnly: true
+          {{- end }}
+      {{- with .Values.secretName }}
+      volumes:
+        - name: secret
+          secret:
+            secretName: {{ . }}
+      {{- end }}
