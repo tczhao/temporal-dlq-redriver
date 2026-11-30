@@ -1,0 +1,45 @@
+name: e2e
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+  push:
+    branches: [tdd/e2e]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: vet
+        run: go vet -tags e2e ./test/e2e/...
+      - name: start temporal
+        run: docker compose -f test/e2e/compose.yaml up -d
+      - name: wait for the frontend
+        run: |
+          for _ in $(seq 60); do
+            if docker compose -f test/e2e/compose.yaml exec -T admin-tools temporal operator cluster health --address frontend:7233; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+      - name: test
+        run: go test -tags e2e -count=1 -timeout 20m -v ./test/e2e/...
+      - name: container logs
+        if: failure()
+        run: docker compose -f test/e2e/compose.yaml logs --no-color --timestamps
