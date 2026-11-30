@@ -266,6 +266,32 @@ func TestLinesAreLoggedOncePerChange(t *testing.T) {
 	}
 }
 
+// operate.md:138: NotFound is an answer, not an error, for DescribeDLQJob, GetNamespace and RefreshWorkflowTasks. The e2e run counted and logged the ownership pre-check's NotFound for a queue with no job yet.
+func TestNotFoundIsNoErrorForThreeMethods(t *testing.T) {
+	var out bytes.Buffer
+	tel := telemetry.New(telemetry.NewLogger(&out), "auto", "v0.4.0")
+	for _, method := range []string{"DescribeDLQJob", "GetNamespace", "RefreshWorkflowTasks", "GetDLQTasks"} {
+		tel.AdminCall(method, codes.NotFound)
+	}
+	tel.AdminCall("DescribeDLQJob", codes.Unavailable)
+
+	wantLogs := []string{
+		`{"level":"WARN","msg":"admin error","method":"GetDLQTasks","code":"NotFound"}`,
+		`{"level":"WARN","msg":"admin error","method":"DescribeDLQJob","code":"Unavailable"}`,
+	}
+	if got := lines(t, &out); !slices.Equal(got, wantLogs) {
+		t.Errorf("logged\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(wantLogs, "\n"))
+	}
+	want := `# TYPE temporal_dlq_admin_errors_total counter
+temporal_dlq_admin_errors_total{method="GetDLQTasks",code="NotFound"} 1
+temporal_dlq_admin_errors_total{method="DescribeDLQJob",code="Unavailable"} 1
+# TYPE temporal_dlq_last_probe_timestamp_seconds gauge
+`
+	if got := scrape(t, tel); !strings.Contains(got, want) {
+		t.Errorf("/metrics =\n%s\nwant it to contain\n%s", got, want)
+	}
+}
+
 // execute.md:120: the drain plan gives "rows per task type (odd rows counted), the front's age, the jobs it would run and how many are paced cleanup jobs"; execute.md:123: an odd row is "reported with its message ID and task type"; execute.md:149: "Message IDs are allowed in logs". Every job outcome is a line, a repeated one too, and the drain ends with one summary line. The owner added a `waiting` line, so a wait for a foreign job is never silent.
 func TestDrainLines(t *testing.T) {
 	var out bytes.Buffer
