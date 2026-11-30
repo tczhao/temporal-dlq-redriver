@@ -1,0 +1,286 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tczhao/temporal-dlq-redriver/internal/admin"
+	"github.com/tczhao/temporal-dlq-redriver/internal/lane"
+	"github.com/tczhao/temporal-dlq-redriver/internal/telemetry"
+)
+
+var (
+	now = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+
+	defaults = config{
+		admin: admin.Options{Address: "frontend:7233"},
+		mode:  "dry-run",
+		lane: lane.Config{
+			Tick:         30 * time.Second,
+			Cutoff:       6 * time.Hour,
+			Quiet:        10 * time.Minute,
+			JobRows:      500,
+			CleanupRows:  100,
+			RepeatWindow: 24 * time.Hour,
+			SlowRead:     time.Second,
+			Poll:         5 * time.Second,
+			JobDeadline:  5 * time.Minute,
+			CleanupPause: 5 * time.Minute,
+		},
+		batchSize:   25,
+		metricsAddr: ":9090",
+	}
+
+	errWrite = errors.New("a write")
+)
+
+type fixed time.Time
+
+func (c fixed) Now() time.Time                     { return time.Time(c) }
+func (fixed) Sleep(context.Context, time.Duration) {}
+
+// stepper only moves when the loop sleeps or a tick spends time.
+type stepper struct{ t time.Time }
+
+func (c *stepper) Now() time.Time                           { return c.t }
+func (c *stepper) Sleep(_ context.Context, d time.Duration) { c.t = c.t.Add(max(d, 0)) }
+
+var _ lane.Writer = (*fake)(nil)
+
+// fake is a healthy 1.30.8 cluster named active. Every Writer method records
+// its name and fails.
+type fake struct {
+	queues []lane.Queue
+	rows   map[lane.Category][]lane.Row
+	writes []string
+}
+
+func (f *fake) ListQueues(context.Context, int, []byte) ([]lane.Queue, []byte, error) {
+	return f.queues, nil, nil
+}
+
+func (f *fake) GetDLQTasks(_ context.Context, c lane.Category, _ string, pageSize int, _ []byte) ([]lane.Row, []byte, error) {
+	rows := f.rows[c]
+	return rows[:min(pageSize, len(rows))], nil, nil
+}
+
+func (f *fake) GetNamespace(context.Context, string) (bool, error) { return true, nil }
+
+func (f *fake) DeepHealthCheck(context.Context) (bool, error) { return true, nil }
+
+func (f *fake) DescribeCluster(context.Context) (lane.Cluster, error) {
+	return lane.Cluster{Name: "active", ServerVersion: "1.30.8", MatchingMembers: 1, WorkerMembers: 1}, nil
+}
+
+func (f *fake) DescribeLatestJob(context.Context, string) (lane.Job, error) {
+	f.writes = append(f.writes, "DescribeLatestJob")
+	return lane.Job{}, errWrite
+}
+
+func (f *fake) MergeDLQTasks(context.Context, lane.Category, string, int64) ([]byte, error) {
+	f.writes = append(f.writes, "MergeDLQTasks")
+	return nil, errWrite
+}
+
+func (f *fake) DescribeDLQJob(context.Context, []byte) (lane.Job, error) {
+	f.writes = append(f.writes, "DescribeDLQJob")
+	return lane.Job{}, errWrite
+}
+
+func (f *fake) CancelDLQJob(context.Context, []byte, string) (bool, error) {
+	f.writes = append(f.writes, "CancelDLQJob")
+	return false, errWrite
+}
+
+func (f *fake) RefreshWorkflowTasks(context.Context, lane.RunKey) error {
+	f.writes = append(f.writes, "RefreshWorkflowTasks")
+	return errWrite
+}
+
+func rows(n int64, typ lane.TaskType, age time.Duration) []lane.Row {
+	var rs []lane.Row
+	for id := int64(1); id <= n; id++ {
+		rs = append(rs, lane.Row{
+			ID:             id,
+			Type:           typ,
+			Run:            lane.RunKey{NamespaceID: "ns", WorkflowID: "wf", RunID: "run"},
+			VisibilityTime: now.Add(-age),
+			Decodable:      true,
+		})
+	}
+	return rs
+}
+
+// operate.md:11-18 and :27-41: the connection and configuration flags with their defaults; operate.md:99: "/metrics on port 9090".
+func TestFlagsAndTheirDefaults(t *testing.T) {
+	every := config{
+		admin: admin.Options{
+			Address:       "frontend:7233",
+			TLSCA:         "ca.pem",
+			TLSCert:       "cert.pem",
+			TLSKey:        "key.pem",
+			TLSServerName: "frontend.internal",
+			TokenFile:     "token",
+		},
+		mode: "auto",
+		lane: lane.Config{
+			Tick:         time.Minute,
+			Cutoff:       3 * time.Minute,
+			Quiet:        20 * time.Second,
+			JobRows:      300,
+			CleanupRows:  50,
+			RepeatWindow: 12 * time.Hour,
+			SlowRead:     2 * time.Second,
+			Poll:         3 * time.Second,
+			JobDeadline:  30 * time.Second,
+			CleanupPause: time.Minute,
+		},
+		batchSize:     10,
+		metricsAddr:   ":9191",
+		allowUntested: true,
+	}
+	cases := []struct {
+		name string
+		args []string
+		want config
+	}{
+		{"run with defaults", []string{"run", "--address", "frontend:7233"}, defaults},
+		{"plan with defaults", []string{"plan", "--address", "frontend:7233"}, defaults},
+		{"every flag set", []string{
+			"run",
+			"--address", "frontend:7233",
+			"--tls-ca", "ca.pem",
+			"--tls-cert", "cert.pem",
+			"--tls-key", "key.pem",
+			"--tls-server-name", "frontend.internal",
+			"--token-file", "token",
+			"--mode", "auto",
+			"--tick", "1m",
+			"--cutoff", "3m",
+			"--quiet", "20s",
+			"--job-rows", "300",
+			"--batch-size", "10",
+			"--job-deadline", "30s",
+			"--cleanup-rows", "50",
+			"--cleanup-pause", "1m",
+			"--repeat-window", "12h",
+			"--slow-read", "2s",
+			"--poll", "3s",
+			"--metrics-addr", ":9191",
+			"--allow-untested-version",
+		}, every},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := parse(c.args[0], c.args[1:], io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("parse(%q) =\n%+v\nwant\n%+v", c.args, got, c.want)
+			}
+		})
+	}
+}
+
+// Rows and caps at least 1, durations above 0, a mode of the two; operate.md:20: "`--token-file` together with `--insecure` is refused"; execute.md:19: BatchSize "max 1000".
+func TestInvalidFlagsFailWithAClearMessage(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"run"}, "--address"},
+		{[]string{"run", "--address", "frontend:7233", "--job-rows", "0"}, "--job-rows"},
+		{[]string{"run", "--address", "frontend:7233", "--cleanup-rows", "0"}, "--cleanup-rows"},
+		{[]string{"run", "--address", "frontend:7233", "--batch-size", "0"}, "--batch-size"},
+		{[]string{"run", "--address", "frontend:7233", "--batch-size", "1001"}, "--batch-size"},
+		{[]string{"run", "--address", "frontend:7233", "--tick", "0s"}, "--tick"},
+		{[]string{"plan", "--address", "frontend:7233", "--quiet", "-1m"}, "--quiet"},
+		{[]string{"run", "--address", "frontend:7233", "--mode", "fast"}, "--mode"},
+		{[]string{"run", "--address", "frontend:7233", "--insecure", "--token-file", "token"}, "token"},
+	}
+	for _, c := range cases {
+		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
+			err := cli(t.Context(), c.args, io.Discard, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("error %v, want one naming %s", err, c.want)
+			}
+		})
+	}
+}
+
+// PLAN.md:50: `run | plan | drain`; drain is a later slice and refuses until then.
+func TestDrainIsNotImplementedYet(t *testing.T) {
+	err := cli(t.Context(), []string{"drain", "--category", "1", "--through", "1700"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "not implemented yet") {
+		t.Errorf("error %v, want not implemented yet", err)
+	}
+}
+
+// flow.md:18: `plan` is "one read-only pass, printed"; flow.md:20: "`plan` has no history, so holds that need one (quiet window, guard stability) show as holds"; flow.md:126, I3: `plan` gets no `Writer`.
+func TestPlanPrintsThePlanAndNeverWrites(t *testing.T) {
+	f := &fake{
+		queues: []lane.Queue{
+			{Name: lane.QueueName(lane.Transfer, "active"), Min: 1, Last: 10, Count: 10},
+			{Name: lane.QueueName(lane.Timer, "active"), Min: 1, Last: 5, Count: 5},
+			{Name: lane.QueueName(lane.Category(7), "active"), Min: 1, Last: 2, Count: 2},
+		},
+		rows: map[lane.Category][]lane.Row{
+			lane.Transfer: rows(10, lane.TransferActivityTask, time.Hour),
+			lane.Timer:    rows(5, lane.UserTimer, 7*time.Hour),
+		},
+	}
+	var out bytes.Buffer
+	if err := plan(t.Context(), f, defaults, telemetry.New(telemetry.NewLogger(&out), "dry-run", "test"), fixed(now)); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		`{"level":"WARN","msg":"escalation","task_category":"timer","reason":"old","rows":5,"front_id":1,"age":"7h0m0s"}`,
+		`{"level":"WARN","msg":"escalation","task_category":"other","reason":"odd","rows":2}`,
+		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"quiet"}`,
+		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"history"}`,
+		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"matching"}`,
+		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"worker"}`,
+	}, "\n") + "\n"
+	if out.String() != want {
+		t.Errorf("plan printed\n%s\nwant\n%s", out.String(), want)
+	}
+	if len(f.writes) != 0 {
+		t.Errorf("writes = %v, want none", f.writes)
+	}
+}
+
+// flow.md:57: "Ticks never overlap: the next starts 30 s after the previous one started, or at once if that one ran longer"; flow.md:240, test 6; flow.md:153: "SIGTERM: no new action".
+func TestTheLoopKeepsItsCadenceWithoutOverlapAndStopsWhenCancelled(t *testing.T) {
+	clk := &stepper{t: now}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	runs := []time.Duration{10 * time.Second, 40 * time.Second, 5 * time.Second, time.Second}
+	var starts, ends []time.Duration
+	loop(ctx, clk, 30*time.Second, func(context.Context) {
+		if len(starts) == len(runs) {
+			t.Fatal("a tick started after the cancel")
+		}
+		starts = append(starts, clk.t.Sub(now))
+		clk.t = clk.t.Add(runs[len(ends)])
+		ends = append(ends, clk.t.Sub(now))
+		if len(ends) == len(runs) {
+			cancel()
+		}
+	})
+	if want := []time.Duration{0, 30 * time.Second, 70 * time.Second, 100 * time.Second}; !slices.Equal(starts, want) {
+		t.Errorf("ticks started at %v, want %v: 30 s apart, at once after an overrun, none after the cancel", starts, want)
+	}
+	for i := 1; i < len(starts); i++ {
+		if starts[i] < ends[i-1] {
+			t.Errorf("tick %d started at %v, before tick %d ended at %v", i+1, starts[i], i, ends[i-1])
+		}
+	}
+}

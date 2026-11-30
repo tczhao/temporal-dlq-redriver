@@ -163,6 +163,10 @@ type Config struct {
 	JobRows      int
 	CleanupRows  int
 	RepeatWindow time.Duration
+	SlowRead     time.Duration
+	Poll         time.Duration
+	JobDeadline  time.Duration
+	CleanupPause time.Duration
 }
 
 type Input struct {

@@ -157,7 +157,7 @@ func TestEachMethodSendsItsRequestWithItsDeadline(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fake{}
 			cc := start(t, f)
-			_ = c.invoke(t.Context(), admin.NewReader(cc), admin.NewWriter(cc))
+			_ = c.invoke(t.Context(), admin.NewReader(cc), admin.NewWriter(cc, 25))
 			calls := f.seen()
 			if len(calls) != 1 {
 				t.Fatalf("fake saw %d calls, want 1", len(calls))
@@ -181,7 +181,7 @@ func TestErrorsCarryOnlyMethodAndCode(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fake{err: status.Error(codes.Unavailable, "workflow "+workflowID+" in namespace ns-id is busy")}
 			cc := start(t, f)
-			err := c.invoke(t.Context(), admin.NewReader(cc), admin.NewWriter(cc))
+			err := c.invoke(t.Context(), admin.NewReader(cc), admin.NewWriter(cc, 25))
 			var e *admin.Error
 			if !errors.As(err, &e) {
 				t.Fatalf("err is %T, want *admin.Error", err)
@@ -275,7 +275,7 @@ func TestDescribeLatestJobDescribesTheQueuesLatestJob(t *testing.T) {
 			StartTime:      timestamppb.New(started),
 		},
 	}}
-	job, err := admin.NewWriter(start(t, f)).DescribeLatestJob(t.Context(), queue)
+	job, err := admin.NewWriter(start(t, f), 25).DescribeLatestJob(t.Context(), queue)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +424,7 @@ func TestDescribeDLQJobGivesStateAndStart(t *testing.T) {
 					MaxMessageId:   1700,
 				},
 			}}
-			job, err := admin.NewWriter(start(t, f)).DescribeDLQJob(t.Context(), jobToken)
+			job, err := admin.NewWriter(start(t, f), 25).DescribeDLQJob(t.Context(), jobToken)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -440,7 +440,7 @@ func TestMergeAndCancelReturnTheServersAnswer(t *testing.T) {
 		adminservice.AdminService_MergeDLQTasks_FullMethodName: &adminservice.MergeDLQTasksResponse{JobToken: jobToken},
 		adminservice.AdminService_CancelDLQJob_FullMethodName:  &adminservice.CancelDLQJobResponse{Canceled: true},
 	}}
-	w := admin.NewWriter(start(t, f))
+	w := admin.NewWriter(start(t, f), 25)
 	tok, err := w.MergeDLQTasks(t.Context(), lane.Transfer, "active", 1700)
 	if err != nil || !bytes.Equal(tok, jobToken) {
 		t.Errorf("MergeDLQTasks = %q, %v; want the server's token", tok, err)
@@ -448,5 +448,18 @@ func TestMergeAndCancelReturnTheServersAnswer(t *testing.T) {
 	canceled, err := w.CancelDLQJob(t.Context(), jobToken, "temporal-dlq-redriver deadline")
 	if err != nil || !canceled {
 		t.Errorf("CancelDLQJob = %v, %v; want true, nil", canceled, err)
+	}
+}
+
+// operate.md:34: `--batch-size` is the "Server BatchSize per job".
+func TestMergeSendsTheConfiguredBatchSize(t *testing.T) {
+	f := &fake{}
+	_, _ = admin.NewWriter(start(t, f), 40).MergeDLQTasks(t.Context(), lane.Transfer, "active", 1700)
+	calls := f.seen()
+	if len(calls) != 1 {
+		t.Fatalf("fake saw %d calls, want 1", len(calls))
+	}
+	if got := calls[0].req.(*adminservice.MergeDLQTasksRequest).GetBatchSize(); got != 40 {
+		t.Errorf("BatchSize = %d, want 40", got)
 	}
 }

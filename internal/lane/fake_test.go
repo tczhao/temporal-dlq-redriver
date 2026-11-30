@@ -82,6 +82,7 @@ func (j *job) state(t time.Time) lane.JobState {
 // returns them.
 type fake struct {
 	clock    *clock
+	version  string // DescribeCluster's server_version
 	queues   []*dlq
 	listed   []lane.Queue // listed first, as they are: out-of-scope queues
 	gone     map[string]bool
@@ -98,6 +99,7 @@ type fake struct {
 func newFake(queues ...*dlq) *fake {
 	return &fake{
 		clock:    &clock{t: now},
+		version:  "1.30.8",
 		queues:   queues,
 		gone:     map[string]bool{},
 		readErr:  map[lane.Category]error{},
@@ -221,7 +223,7 @@ func (f *fake) DescribeCluster(context.Context) (lane.Cluster, error) {
 	if err := f.record(call{method: "DescribeCluster"}); err != nil {
 		return lane.Cluster{}, err
 	}
-	return lane.Cluster{Name: clusterName, ServerVersion: "1.30.8", MatchingMembers: 1, WorkerMembers: 1}, nil
+	return lane.Cluster{Name: clusterName, ServerVersion: f.version, MatchingMembers: 1, WorkerMembers: 1}, nil
 }
 
 func (f *fake) DescribeLatestJob(_ context.Context, queue string) (lane.Job, error) {

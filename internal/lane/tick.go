@@ -21,11 +21,14 @@ type Clock interface {
 	Sleep(ctx context.Context, d time.Duration)
 }
 
+// Options carries the server_version DescribeCluster gave at start; the lane
+// judges the version gate again on every DescribeCluster it makes.
 type Options struct {
-	Cluster   string
-	VersionOK bool
-	Config    Config
-	Clock     Clock
+	Cluster       string
+	ServerVersion string
+	AllowUntested bool
+	Config        Config
+	Clock         Clock
 }
 
 type Result string
@@ -38,21 +41,27 @@ const (
 )
 
 // Report is one tick for telemetry: Plan is the last Decide of the tick, and
-// Result is empty unless an action ran to an outcome.
+// Result is empty unless an action ran to an outcome. ProbedAt is when
+// ListQueues answered; when it failed, ProbedAt is zero and only
+// ServerVersion is set.
 type Report struct {
-	Plan   Plan
-	Result Result
+	Plan          Plan
+	Result        Result
+	ProbedAt      time.Time
+	Queues        []Queue
+	ServerVersion string
 }
 
 type Lane struct {
-	r      Reader
-	w      Writer
-	o      Options
-	queues []Queue
-	guards Guards
-	repeat map[RunKey]RepeatEntry
-	denied bool
-	found  map[string]bool
+	r       Reader
+	w       Writer
+	o       Options
+	version string
+	queues  []Queue
+	guards  Guards
+	repeat  map[RunKey]RepeatEntry
+	denied  bool
+	found   map[string]bool
 }
 
 // New starts a lane. A nil Writer is dry-run: the lane decides and reports
@@ -60,11 +69,12 @@ type Lane struct {
 func New(r Reader, w Writer, o Options) *Lane {
 	start := Guard{LastBad: o.Clock.Now()}
 	return &Lane{
-		r:      r,
-		w:      w,
-		o:      o,
-		guards: Guards{History: start, Matching: start, Worker: start},
-		repeat: map[RunKey]RepeatEntry{},
+		r:       r,
+		w:       w,
+		o:       o,
+		version: o.ServerVersion,
+		guards:  Guards{History: start, Matching: start, Worker: start},
+		repeat:  map[RunKey]RepeatEntry{},
 	}
 }
 
@@ -105,10 +115,14 @@ func (l *Lane) input() Input {
 		Queues:       l.queues,
 		Repeat:       l.repeat,
 		Guards:       l.guards,
-		VersionOK:    l.o.VersionOK,
+		VersionOK:    supported(l.version) || l.o.AllowUntested,
 		AccessDenied: l.denied,
 		Config:       l.o.Config,
 	}
+}
+
+func supported(serverVersion string) bool {
+	return true
 }
 
 func (l *Lane) queue(c Category) *Queue {

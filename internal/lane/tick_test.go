@@ -23,11 +23,15 @@ var (
 		JobRows:      500,
 		CleanupRows:  100,
 		RepeatWindow: 24 * time.Hour,
+		SlowRead:     time.Second,
+		Poll:         5 * time.Second,
+		JobDeadline:  5 * time.Minute,
+		CleanupPause: 5 * time.Minute,
 	}
 )
 
 func options(f *fake) lane.Options {
-	return lane.Options{Cluster: clusterName, VersionOK: true, Config: config, Clock: f.clock}
+	return lane.Options{Cluster: clusterName, ServerVersion: "1.30.8", Config: config, Clock: f.clock}
 }
 
 func auto(f *fake) *lane.Lane { return lane.New(f, f, options(f)) }

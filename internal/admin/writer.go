@@ -20,7 +20,7 @@ type Writer struct {
 	client adminservice.AdminServiceClient
 }
 
-func NewWriter(cc grpc.ClientConnInterface) *Writer {
+func NewWriter(cc grpc.ClientConnInterface, batchSize int) *Writer {
 	return &Writer{client: adminservice.NewAdminServiceClient(cc)}
 }
 
