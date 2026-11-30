@@ -125,6 +125,12 @@ func (t *Telemetry) Summarize(r lane.Report) {
 	}
 }
 
+func (t *Telemetry) DrainPlan(p lane.DrainPlan) {}
+
+func (t *Telemetry) DrainJob(a lane.Action, r lane.Result) {}
+
+func (t *Telemetry) DrainEnd(r lane.DrainReport) {}
+
 // line keeps age out of attrs: an escalation's front ages every tick, and
 // that alone is not a change.
 type line struct {

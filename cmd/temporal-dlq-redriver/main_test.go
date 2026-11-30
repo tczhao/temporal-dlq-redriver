@@ -217,11 +217,53 @@ func TestInvalidFlagsFailWithAClearMessage(t *testing.T) {
 	}
 }
 
-// PLAN.md:50: `run | plan | drain`; drain is a later slice and refuses until then.
-func TestDrainIsNotImplementedYet(t *testing.T) {
-	err := cli(t.Context(), []string{"drain", "--category", "1", "--through", "1700"}, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "not implemented yet") {
-		t.Errorf("error %v, want not implemented yet", err)
+// execute.md:115-116: `drain --category <id> --through <message-id> [--write]`; execute.md:119: "using the same connection flags as the lane"; operate.md:150: its jobs follow the tuning flags. Message ID 0 is the server's first (common/persistence/queue_v2.go:13).
+func TestDrainFlags(t *testing.T) {
+	planned := defaults
+	planned.category, planned.through = 2, 1700
+	written := defaults
+	written.category, written.through, written.write = 4, 0, true
+	written.lane.CleanupPause = time.Minute
+	cases := []struct {
+		name string
+		args []string
+		want config
+	}{
+		{"the plan", []string{"drain", "--address", "frontend:7233", "--category", "2", "--through", "1700"}, planned},
+		{"write through message ID 0", []string{"drain", "--address", "frontend:7233", "--category", "4", "--through", "0", "--write", "--cleanup-pause", "1m"}, written},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := parse(c.args[0], c.args[1:], io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("parse(%q) =\n%+v\nwant\n%+v", c.args, got, c.want)
+			}
+		})
+	}
+}
+
+// execute.md:128: "In-scope queues only", so `--category` is 1, 2 or 4 (operate.md:200); execute.md:115: `--through <message-id>` has no default.
+func TestDrainNeedsAnInScopeCategoryAndThrough(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"drain", "--address", "frontend:7233", "--through", "1700"}, "--category"},
+		{[]string{"drain", "--address", "frontend:7233", "--category", "3", "--through", "1700"}, "--category"},
+		{[]string{"drain", "--address", "frontend:7233", "--category", "7", "--through", "1700"}, "--category"},
+		{[]string{"drain", "--address", "frontend:7233", "--category", "1"}, "--through"},
+		{[]string{"drain", "--address", "frontend:7233", "--category", "1", "--through", "-1"}, "--through"},
+	}
+	for _, c := range cases {
+		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
+			err := cli(t.Context(), c.args, io.Discard, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("error %v, want one naming %s", err, c.want)
+			}
+		})
 	}
 }
 

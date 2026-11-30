@@ -266,6 +266,61 @@ func TestLinesAreLoggedOncePerChange(t *testing.T) {
 	}
 }
 
+// execute.md:120: the drain plan gives "rows per task type (odd rows counted), the front's age, the jobs it would run and how many are paced cleanup jobs"; execute.md:123: an odd row is "reported with its message ID and task type"; execute.md:149: "Message IDs are allowed in logs". Every job outcome is a line, a repeated one too, and the drain ends with one summary line.
+func TestDrainLines(t *testing.T) {
+	var out bytes.Buffer
+	tel := telemetry.New(telemetry.NewLogger(&out), "drain", "v0.5.0")
+	job := lane.Action{Kind: lane.Merge, Category: lane.Transfer, Min: 1, Max: 10, Rows: 10}
+	steps := []struct {
+		name  string
+		print func()
+		want  []string
+	}{
+		{"the plan", func() {
+			tel.DrainPlan(lane.DrainPlan{
+				Category:    lane.Timer,
+				Min:         1,
+				Through:     1100,
+				Age:         7 * time.Hour,
+				Types:       map[lane.TaskType]int{lane.UserTimer: 849, lane.DeleteHistoryEvent: 150, "STATE_MACHINE_OUTBOUND": 1},
+				Odd:         []lane.OddRow{{ID: 950, Type: lane.UserTimer}, {ID: 980, Type: "STATE_MACHINE_OUTBOUND"}},
+				Jobs:        3,
+				CleanupJobs: 2,
+			})
+		}, []string{
+			`{"level":"INFO","msg":"drain plan","task_category":"timer","min_id":1,"through":1100,"jobs":3,"cleanup_jobs":2,"age":"7h0m0s"}`,
+			`{"level":"INFO","msg":"drain rows","task_category":"timer","task_type":"DELETE_HISTORY_EVENT","rows":150}`,
+			`{"level":"INFO","msg":"drain rows","task_category":"timer","task_type":"STATE_MACHINE_OUTBOUND","rows":1}`,
+			`{"level":"INFO","msg":"drain rows","task_category":"timer","task_type":"USER_TIMER","rows":849}`,
+			`{"level":"WARN","msg":"odd row","task_category":"timer","message_id":950,"task_type":"USER_TIMER"}`,
+			`{"level":"WARN","msg":"odd row","task_category":"timer","message_id":980,"task_type":"STATE_MACHINE_OUTBOUND"}`,
+		}},
+		{"a job failed twice", func() {
+			tel.DrainJob(job, lane.ResultFailed)
+			tel.DrainJob(job, lane.ResultFailed)
+		}, []string{
+			`{"level":"INFO","msg":"action","mode":"drain","action":"merge","task_category":"transfer","min_id":1,"max_id":10,"rows":10,"result":"failed"}`,
+			`{"level":"INFO","msg":"action","mode":"drain","action":"merge","task_category":"transfer","min_id":1,"max_id":10,"rows":10,"result":"failed"}`,
+		}},
+		{"stopped at an odd row", func() {
+			tel.DrainEnd(lane.DrainReport{Category: lane.Transfer, Through: 1000, Min: 700, Jobs: 2, Reason: lane.DrainReason(lane.EscalateOdd), Odd: &lane.OddRow{ID: 700, Type: lane.TransferActivityTask}})
+		}, []string{
+			`{"level":"WARN","msg":"drain end","task_category":"transfer","min_id":700,"through":1000,"jobs":2,"reason":"odd","message_id":700,"task_type":"TRANSFER_ACTIVITY_TASK"}`,
+		}},
+		{"through", func() {
+			tel.DrainEnd(lane.DrainReport{Category: lane.Transfer, Through: 1100, Min: 1101, Jobs: 3, Reason: lane.DrainThrough})
+		}, []string{
+			`{"level":"INFO","msg":"drain end","task_category":"transfer","min_id":1101,"through":1100,"jobs":3,"reason":"through"}`,
+		}},
+	}
+	for _, s := range steps {
+		s.print()
+		if got := lines(t, &out); !slices.Equal(got, s.want) {
+			t.Errorf("%s: logged\n%s\nwant\n%s", s.name, strings.Join(got, "\n"), strings.Join(s.want, "\n"))
+		}
+	}
+}
+
 // operate.md:112: "`info` carries the two version strings"; server_version comes from the server, so the text format's escapes for `\`, `"` and a newline apply.
 func TestInfoEscapesItsLabelValues(t *testing.T) {
 	tel := telemetry.New(telemetry.NewLogger(io.Discard), "auto", "v0.4.0")

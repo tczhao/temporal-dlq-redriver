@@ -31,6 +31,9 @@ type config struct {
 	batchSize     int
 	metricsAddr   string
 	allowUntested bool
+	category      int
+	through       int64
+	write         bool
 }
 
 func main() {

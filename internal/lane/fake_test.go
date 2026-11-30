@@ -90,8 +90,9 @@ type fake struct {
 	rangeErr map[lane.Category]error // fails only reads of more than one row
 	errs     map[string]error
 	delay    map[string]time.Duration
-	latest   *lane.Job // the pre-check's answer, in place of our last job
-	jobs     []jobPlan // the next jobs' scripts; then jobs that end ok in 12 s
+	down     map[lane.HoldReason]bool // guards that read bad: history, matching or worker
+	latest   *lane.Job                // the pre-check's answer, in place of our last job
+	jobs     []jobPlan                // the next jobs' scripts; then jobs that end ok in 12 s
 	job      *job
 	calls    []call
 }
@@ -106,6 +107,7 @@ func newFake(queues ...*dlq) *fake {
 		rangeErr: map[lane.Category]error{},
 		errs:     map[string]error{},
 		delay:    map[string]time.Duration{},
+		down:     map[lane.HoldReason]bool{},
 	}
 }
 
@@ -216,14 +218,21 @@ func (f *fake) DeepHealthCheck(context.Context) (bool, error) {
 	}
 	j := f.job
 	bad := j != nil && j.badAfter > 0 && j.state(f.clock.t) == lane.JobRunning && f.clock.t.Sub(j.start) >= j.badAfter
-	return !bad, nil
+	return !bad && !f.down[lane.HoldHistory], nil
 }
 
 func (f *fake) DescribeCluster(context.Context) (lane.Cluster, error) {
 	if err := f.record(call{method: "DescribeCluster"}); err != nil {
 		return lane.Cluster{}, err
 	}
-	return lane.Cluster{Name: clusterName, ServerVersion: f.version, MatchingMembers: 1, WorkerMembers: 1}, nil
+	return lane.Cluster{Name: clusterName, ServerVersion: f.version, MatchingMembers: f.members(lane.HoldMatching), WorkerMembers: f.members(lane.HoldWorker)}, nil
+}
+
+func (f *fake) members(guard lane.HoldReason) int {
+	if f.down[guard] {
+		return 0
+	}
+	return 1
 }
 
 func (f *fake) DescribeLatestJob(_ context.Context, queue string) (lane.Job, error) {
