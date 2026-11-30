@@ -46,7 +46,7 @@ The lane dials one frontend, TLS-verified unless `--insecure`, with an optional 
 
 **Constants, not flags:** two failed or cancelled jobs in a row for `merge-failed`; three read failures in a row at one min for `odd`; a guard with no reading for 2 ticks is unknown; guards every 30 s during a job wait; `NotBefore` of 5 min after a foreign job; drain's plan reads at most 10 pages of 100.
 
-**Time to park is per cluster.** It depends on `history.TaskDLQUnexpectedErrorAttempts` (default 70, about 76 min with back-off up to 3 min; `common/dynamicconfig/constants.go:2496-2500`). A cluster with another value parks sooner or later, so its rows reach the cutoff after a different time in the DLQ. Terminal errors park on the first failure whatever the setting.
+**Time to park is per cluster.** It depends on `history.TaskDLQUnexpectedErrorAttempts` (default 70, about 76 min with back-off up to 3 min; `common/dynamicconfig/constants.go:2515-2519` at v1.30.8). A cluster with another value parks sooner or later, so its rows reach the cutoff after a different time in the DLQ. Terminal errors park on the first failure whatever the setting.
 
 ## Persistence backends
 
@@ -55,34 +55,54 @@ The lane dials one frontend, TLS-verified unless `--insecure`, with an optional 
 | Postgres, MySQL | IDs allocated as max + 1; front-only range delete; count is `last - min + 1` | `common/persistence/sql/queue_v2.go:62-77, 260-272, 463`; MySQL shares the SQL code |
 | Cassandra | The same: max + 1, the same delete helper, the same count. The delete runs before min advances, so jobs are capped by rows read, not by arithmetic on min | `common/persistence/cassandra/queue_v2_store.go:111-131, 244-300, 285-296, 436-465` |
 
-The e2e matrix runs Postgres and Cassandra. `history.TaskDLQEnabled` defaults to true; its upstream description wrongly says the DLQ is only implemented for Cassandra (`common/dynamicconfig/constants.go:2490-2494`).
+The e2e matrix runs Postgres and Cassandra. `history.TaskDLQEnabled` defaults to true; its upstream description wrongly says the DLQ is only implemented for Cassandra (`common/dynamicconfig/constants.go:2509-2514` at v1.30.8).
 
 ## Deploy
 
-The repo ships an image and a Helm chart (`deploy/chart`). Outside Kubernetes the same binary runs as a container or a plain process; it needs nothing but the frontend.
+The repo ships an image, `ghcr.io/tczhao/temporal-dlq-redriver`, built from `Dockerfile`, and a Helm chart in `deploy/chart`, published as `oci://ghcr.io/tczhao/charts/temporal-dlq-redriver`. Outside Kubernetes the same binary runs as a container or a plain process; it needs nothing but the frontend.
 
 | Object | Notes |
 |---|---|
-| Deployment | `replicas: 1`, `strategy: Recreate`, `automountServiceAccountToken: false`, `terminationGracePeriodSeconds: 30` |
+| Deployment | `replicas: 1`, `strategy: Recreate`, `automountServiceAccountToken: false`, `terminationGracePeriodSeconds: 30`; the `run` command |
 | Service | Port `metrics` 9090, `/metrics` |
-| ServiceMonitor | Optional |
-| NetworkPolicy | Optional, ingress only: scrapes on 9090 from a namespace the values name. Egress stays open |
+| ServiceMonitor | Optional, `serviceMonitor.enabled`. Its `jobLabel` makes the job `temporal-dlq-redriver` whatever the release name, the job alert 4 matches |
+| NetworkPolicy | Optional, `networkPolicy.enabled`, ingress only: scrapes on 9090 from the namespace `networkPolicy.scrapeNamespace` names. Egress stays open |
 
-No Role or RoleBinding. The chart creates no Secret: TLS files and the token file mount from a Secret the values name. Pod security: `runAsNonRoot`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`. Requests 20m CPU and 64Mi memory, limit 128Mi; measure and adjust.
+| Value | Default | Becomes |
+|---|---|---|
+| `image.repository`, `image.tag`, `image.digest` | `ghcr.io/tczhao/temporal-dlq-redriver`, the chart's `appVersion`, none | The image. Set the digest from the release notes to deploy by digest |
+| `mode` | `dry-run` | `--mode` |
+| `address`, `insecure`, `tls.serverName` | none | `--address`, `--insecure`, `--tls-server-name` |
+| `secretName` | none | An existing Secret, mounted read-only at `/etc/temporal-dlq-redriver` |
+| `tls.ca`, `tls.cert`, `tls.key`, `tokenFile` | none | File names in that Secret, passed as `--tls-ca`, `--tls-cert`, `--tls-key`, `--token-file` |
+| `extraArgs` | none | Any other flag, after the ones above |
+| `metricsPort` | 9090 | `--metrics-addr` and the Service port |
+
+No Role or RoleBinding. The chart creates no Secret. Pod security: `runAsNonRoot` (the image's user is distroless `nonroot`, 65532), `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`. Requests 20m CPU and 64Mi memory, limit 128Mi; measure and adjust.
 
 **Run exactly one instance per cluster.** There is no Lease. A second instance, from a node partition or a manual scale-up, can at worst run a second job on a different queue: the server allows one job per queue, and refresh is idempotent.
 
 ### Release
 
+`.github/workflows/release.yml` runs the unit tests and builds the binaries, the image and the chart (with `helm lint` and `helm template`), then publishes. It publishes only on a tag push, or on a manual run on a tag with `publish: true`; a manual run without it builds everything and pushes nothing.
+
 | Piece | Choice |
 |---|---|
-| Trigger | A version tag `vX.Y.Z` on the default branch; CI runs unit tests and the e2e matrix first |
-| Image | `ghcr.io/tczhao/temporal-dlq-redriver:vX.Y.Z`, multi-arch (amd64, arm64), a static Go binary on a distroless non-root base; deploy by digest |
-| Binaries | `temporal-dlq-redriver` for linux and darwin, amd64 and arm64, with a checksums file: `drain` runs on an operator's machine |
-| Chart | `deploy/chart`, its `appVersion` set to the image tag in the same release, published as an OCI artifact to the same registry |
-| Server range | Each release states the server version range it was tested against, the range its version gate allows |
-| Build | Go 1.25.8 or later: the server module declares `go 1.25.8` (`go.mod:3`) |
-| Licences | `LICENSE` (Apache-2.0) and a generated third-party notices file, in the image and beside the binaries, which carries the MIT licences of `go.temporal.io/server` (the proto packages compiled in) and `go.temporal.io/api` |
+| Trigger | A tag `vX.Y.Z` pushed on the default branch. The workflow does not check the branch, and runs no e2e |
+| Image | `ghcr.io/tczhao/temporal-dlq-redriver:vX.Y.Z`, multi-arch (amd64, arm64): a static Go binary (`CGO_ENABLED=0`, `-trimpath`, `main.version` from the tag) on `gcr.io/distroless/static-debian13:nonroot`. Both base images are pinned by digest. The release notes give the image digest; deploy by digest |
+| Binaries | `temporal-dlq-redriver-<os>-<arch>` for linux and darwin, amd64 and arm64, with `checksums.txt` (sha256), on the GitHub release: `drain` runs on an operator's machine |
+| Chart | `deploy/chart`, packaged with version `X.Y.Z` and `appVersion` `vX.Y.Z`, so its default image tag is the image of the same release; pushed to `oci://ghcr.io/tczhao/charts` |
+| Server range | The release notes state the tested range, read from `testedMinor` in `internal/lane/tick.go`, the range the version gate allows: v1.30.x |
+| Build | Go from `go.mod`, 1.25.14, in CI and in the image's build stage. The server module declares `go 1.25.8` (`go.mod:3`) |
+| Licences | `LICENSE` (Apache-2.0) and `THIRD_PARTY_NOTICES`, at `/` in the image and on the release. `scripts/notices.sh` writes the notices: for every module `go list -deps` finds in the binary, its path, version, licence and NOTICE files from the module cache, MIT for `go.temporal.io/server` (the proto packages compiled in) and `go.temporal.io/api`. It fails if a module has no licence file |
+| Permissions | `contents: read`; only the publish job gets `contents: write` and `packages: write`, through `GITHUB_TOKEN` |
+
+To cut a release:
+
+1. Run the e2e matrix on the commit: `gh workflow run e2e.yml --ref main`, and wait for green.
+2. Optionally dry-run the release: `gh workflow run release.yml --ref main`. It builds everything and pushes nothing.
+3. Tag the commit and push the tag: `git tag vX.Y.Z <sha>`, `git push origin vX.Y.Z`.
+4. If the publish job fails, re-run it, or run `gh workflow run release.yml --ref vX.Y.Z -f publish=true`.
 
 ## Telemetry
 
@@ -226,7 +246,7 @@ A person, with their own access, never from the lane. The lane needs no pause: i
 | transfer | Stop matching; start a workflow (workflow task) and signal a waiting one so it schedules an activity (activity task) | Seconds at 3 attempts (unmeasured) |
 | timer | An activity with a retry policy fails once while matching is up; stop matching before the retry timer fires | `ACTIVITY_RETRY_TIMER` calls matching directly (`service/history/timer_queue_active_task_executor.go:518-601`) |
 | visibility | toxiproxy cuts the visibility listener | Only visibility tasks fail |
-| poison, parks on the first failure | `history.TaskDLQErrorPattern` set to a regex for that error | `service/history/queues/executable.go:594-615`, `common/dynamicconfig/constants.go:2507-2512` |
+| poison, parks on the first failure | `history.TaskDLQErrorPattern` set to a regex for that error | `service/history/queues/executable.go:594-615`, `common/dynamicconfig/constants.go:2526-2531` at v1.30.8 |
 | any, planted | Capture a real DLQ row's payload, then insert copies straight into the queue table at max + 1. A corrupted blob or unknown type makes an odd row; a namespace ID that does not exist makes a deleted-namespace row; a copy of a merged run's row makes that run re-park | Deterministic: no wait for parks, and IDs stay max + 1 (`common/persistence/sql/queue_v2.go:62-77`) |
 
 The attempts limit is read through a dynamic config function at check time (`executable.go:578`), so a file change applies without restart; the file poll interval is unverified. Stalls are deterministic too: `docker pause` on the worker container freezes a running job.

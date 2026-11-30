@@ -53,6 +53,7 @@ internal/lane/        read, decide, act: one package around a pure Decide
 internal/telemetry/   metrics, logger
 deploy/chart/         Helm chart
 deploy/alerts/        example Prometheus rules
+scripts/              third-party notices
 test/e2e/             harness, kind or compose
 ```
 

@@ -97,7 +97,7 @@ Fresh means `age < 6 h`. Age counts from the task's creation or due time, so for
 
 | Fact | Value | Source |
 |---|---|---|
-| A task parks after | about 76 min of non-stop failure at the default 70 attempts; set per cluster | `common/dynamicconfig/constants.go:2496-2500`, `service/history/queues/executable.go:566-585` |
+| A task parks after | about 76 min of non-stop failure at the default 70 attempts; set per cluster | `common/dynamicconfig/constants.go:2515-2519` at v1.30.8, `service/history/queues/executable.go:566-585` |
 | Parks stop after recovery within | about 3 min (one back-off step) | same |
 | Quiet window before acting | 10 min | G2 |
 | Age of the oldest row when the lane merges | about D + 13 min | |
