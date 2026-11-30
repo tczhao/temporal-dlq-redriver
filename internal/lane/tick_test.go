@@ -439,6 +439,28 @@ func TestAReadFailureHoldsOnlyItsQueueAndThreeEscalateOdd(t *testing.T) {
 	}
 }
 
+// inspect.md:36: "Three in a row at the same min escalate that queue `odd`"; the failed read itself is retried, so a readable front does not reset a range failure.
+func TestARangeReadFailingThreeTicksRunningEscalatesOdd(t *testing.T) {
+	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
+	f.rangeErr[lane.Transfer] = status.Error(codes.Unavailable, "")
+	l := auto(f)
+
+	r := afterQuiet(t, l, f)
+	for i := 1; i <= 3; i++ {
+		want := lane.Plan{Holds: holds(transferQ, lane.HoldRead)}
+		if i == 3 {
+			want = lane.Plan{Escalations: escalate(transferQ, lane.EscalateOdd, 10)}
+		}
+		reads := f.seen("GetDLQTasks")
+		if !reflect.DeepEqual(r.Plan, want) || len(reads) != 1 || reads[0].pageSize != 100 || len(f.writes()) != 0 {
+			t.Errorf("range failure %d: plan %+v, reads %+v, writes %v; want %+v after one range read and no writes", i, r.Plan, reads, f.writes(), want)
+		}
+		if i < 3 {
+			r = tick(t, l, f, 30*time.Second)
+		}
+	}
+}
+
 // flow.md:243, test 9: "A first candidate whose range yields a hold: the second candidate's range is read and acted on in the same tick"; policy.md:37.
 func TestAHeldCandidatePassesTheTurnInTheSameTick(t *testing.T) {
 	f := newFake(

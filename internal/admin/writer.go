@@ -43,7 +43,11 @@ func (w *Writer) MergeDLQTasks(ctx context.Context, category lane.Category, clus
 }
 
 func (w *Writer) DescribeLatestJob(ctx context.Context, queue string) (lane.Job, error) {
-	return lane.Job{}, nil
+	token, err := JobToken(queue)
+	if err != nil {
+		return lane.Job{}, err
+	}
+	return w.DescribeDLQJob(ctx, token)
 }
 
 func (w *Writer) DescribeDLQJob(ctx context.Context, token []byte) (lane.Job, error) {

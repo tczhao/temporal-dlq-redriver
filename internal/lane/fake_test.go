@@ -81,27 +81,29 @@ func (j *job) state(t time.Time) lane.JobState {
 // job deletes its rows. Rows come back without a namespace answer, as admin
 // returns them.
 type fake struct {
-	clock   *clock
-	queues  []*dlq
-	listed  []lane.Queue // listed first, as they are: out-of-scope queues
-	gone    map[string]bool
-	readErr map[lane.Category]error
-	errs    map[string]error
-	delay   map[string]time.Duration
-	latest  *lane.Job // the pre-check's answer, in place of our last job
-	jobs    []jobPlan // the next jobs' scripts; then jobs that end ok in 12 s
-	job     *job
-	calls   []call
+	clock    *clock
+	queues   []*dlq
+	listed   []lane.Queue // listed first, as they are: out-of-scope queues
+	gone     map[string]bool
+	readErr  map[lane.Category]error
+	rangeErr map[lane.Category]error // fails only reads of more than one row
+	errs     map[string]error
+	delay    map[string]time.Duration
+	latest   *lane.Job // the pre-check's answer, in place of our last job
+	jobs     []jobPlan // the next jobs' scripts; then jobs that end ok in 12 s
+	job      *job
+	calls    []call
 }
 
 func newFake(queues ...*dlq) *fake {
 	return &fake{
-		clock:   &clock{t: now},
-		queues:  queues,
-		gone:    map[string]bool{},
-		readErr: map[lane.Category]error{},
-		errs:    map[string]error{},
-		delay:   map[string]time.Duration{},
+		clock:    &clock{t: now},
+		queues:   queues,
+		gone:     map[string]bool{},
+		readErr:  map[lane.Category]error{},
+		rangeErr: map[lane.Category]error{},
+		errs:     map[string]error{},
+		delay:    map[string]time.Duration{},
 	}
 }
 
@@ -180,6 +182,9 @@ func (f *fake) ListQueues(_ context.Context, pageSize int, token []byte) ([]lane
 func (f *fake) GetDLQTasks(_ context.Context, c lane.Category, cluster string, pageSize int, token []byte) ([]lane.Row, []byte, error) {
 	_ = f.record(call{method: "GetDLQTasks", category: c, cluster: cluster, pageSize: pageSize, token: string(token)})
 	if err := f.readErr[c]; err != nil {
+		return nil, nil, err
+	}
+	if err := f.rangeErr[c]; err != nil && pageSize > 1 {
 		return nil, nil, err
 	}
 	rows := f.queue(c).rows

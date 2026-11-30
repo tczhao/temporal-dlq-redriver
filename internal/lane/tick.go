@@ -2,7 +2,18 @@ package lane
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"maps"
+	"slices"
 	"time"
+)
+
+const (
+	pageSize   = 100
+	rangePages = 5
+	slowRead   = time.Second
 )
 
 type Clock interface {
@@ -34,23 +45,257 @@ type Report struct {
 }
 
 type Lane struct {
-	r Reader
-	w Writer
-	o Options
+	r      Reader
+	w      Writer
+	o      Options
+	queues []Queue
+	guards Guards
+	repeat map[RunKey]RepeatEntry
+	denied bool
+	found  map[string]bool
 }
 
 // New starts a lane. A nil Writer is dry-run: the lane decides and reports
 // but never acts.
 func New(r Reader, w Writer, o Options) *Lane {
-	return &Lane{r: r, w: w, o: o}
+	start := Guard{LastBad: o.Clock.Now()}
+	return &Lane{
+		r:      r,
+		w:      w,
+		o:      o,
+		guards: Guards{History: start, Matching: start, Worker: start},
+		repeat: map[RunKey]RepeatEntry{},
+	}
 }
 
 func (l *Lane) Tick(ctx context.Context) Report {
-	return Report{}
+	now := l.now()
+	l.found = map[string]bool{}
+	maps.DeleteFunc(l.repeat, func(_ RunKey, e RepeatEntry) bool { return now.Sub(e.At) >= l.o.Config.RepeatWindow })
+	listed, ok := l.list(ctx)
+	if !ok {
+		return Report{}
+	}
+	l.reconcile(listed)
+	for i := range l.queues {
+		l.reread(ctx, &l.queues[i])
+	}
+	plan := Decide(l.input())
+	if fresh(l.queues, plan) {
+		l.readGuards(ctx)
+		plan = Decide(l.input())
+	}
+	for range l.queues {
+		if plan.Action.Kind != Candidate {
+			break
+		}
+		l.readRange(ctx, l.queue(plan.Action.Category))
+		plan = Decide(l.input())
+	}
+	return Report{Plan: plan, Result: l.act(ctx, l.input(), plan.Action)}
+}
+
+func (l *Lane) now() time.Time {
+	return l.o.Clock.Now()
+}
+
+func (l *Lane) input() Input {
+	return Input{
+		Now:          l.now(),
+		Queues:       l.queues,
+		Repeat:       l.repeat,
+		Guards:       l.guards,
+		VersionOK:    l.o.VersionOK,
+		AccessDenied: l.denied,
+		Config:       l.o.Config,
+	}
+}
+
+func (l *Lane) queue(c Category) *Queue {
+	return &l.queues[slices.IndexFunc(l.queues, func(q Queue) bool { return q.InScope && q.Category == c })]
+}
+
+func (l *Lane) list(ctx context.Context) ([]Queue, bool) {
+	var all []Queue
+	var token []byte
+	for {
+		start := l.now()
+		qs, next, err := l.r.ListQueues(ctx, pageSize, token)
+		l.observe(start, err)
+		if err != nil {
+			return nil, false
+		}
+		all = append(all, qs...)
+		if len(qs) < pageSize || len(next) == 0 {
+			return all, true
+		}
+		token = next
+	}
+}
+
+func (l *Lane) reconcile(listed []Queue) {
+	now := l.now()
+	prev := map[string]Queue{}
+	for _, q := range l.queues {
+		prev[q.Name] = q
+	}
+	l.queues = make([]Queue, len(listed))
+	for i, q := range listed {
+		q.Category, q.InScope = l.scope(q.Name)
+		q.LastMovedAt = now
+		if p, seen := prev[q.Name]; seen {
+			q = carry(q, p)
+		}
+		l.queues[i] = q
+	}
+}
+
+func carry(q, p Queue) Queue {
+	q.Failures, q.FailedMax, q.NotBefore = p.Failures, p.FailedMax, p.NotBefore
+	if q.Last == p.Last {
+		q.LastMovedAt = p.LastMovedAt
+	}
+	if q.Min == p.Min {
+		q.Front, q.ReadFailures, q.rangeFailed = p.Front, p.ReadFailures, p.rangeFailed
+	}
+	if q.Min > q.FailedMax {
+		q.Failures = 0
+	}
+	return q
+}
+
+func (l *Lane) scope(name string) (Category, bool) {
+	for _, c := range []Category{Transfer, Timer, Visibility} {
+		if name == QueueName(c, l.o.Cluster) {
+			return c, true
+		}
+	}
+	return 0, false
 }
 
 // QueueName is the server's name for a queue whose source and target are both
 // cluster (common/persistence/history_task_queue_manager.go:228-248).
 func QueueName(c Category, cluster string) string {
-	return ""
+	sum := sha256.Sum256([]byte(cluster))
+	h := sha256.New()
+	h.Write(sum[:])
+	h.Write(sum[:])
+	return fmt.Sprintf("%d_%s_%s_%s", c, cluster, cluster, base64.StdEncoding.EncodeToString(h.Sum(nil))[:8])
+}
+
+func (l *Lane) reread(ctx context.Context, q *Queue) {
+	switch {
+	case !q.InScope || q.Count == 0:
+	case q.rangeFailed:
+		l.readRange(ctx, q)
+	case q.Front == nil || q.ReadFailures > 0:
+		l.readFront(ctx, q)
+	}
+}
+
+func (l *Lane) readFront(ctx context.Context, q *Queue) {
+	q.Front = nil
+	rows, _, ok := l.page(ctx, q, 1, nil)
+	if !ok || len(rows) == 0 {
+		failed(q, false)
+		return
+	}
+	if l.lookup(ctx, &rows[0]) {
+		q.Front, q.ReadFailures = &rows[0], 0
+	}
+}
+
+func (l *Lane) readRange(ctx context.Context, q *Queue) {
+	var rows []Row
+	var token []byte
+	for range rangePages {
+		page, next, ok := l.page(ctx, q, pageSize, token)
+		if !ok {
+			failed(q, true)
+			return
+		}
+		rows = append(rows, page...)
+		if len(next) == 0 || len(rows) >= l.o.Config.JobRows {
+			break
+		}
+		token = next
+	}
+	rows = slices.DeleteFunc(rows[:min(len(rows), l.o.Config.JobRows)], func(r Row) bool { return r.ID > q.Last })
+	if len(rows) == 0 {
+		failed(q, true)
+		return
+	}
+	for i := range rows {
+		if !l.lookup(ctx, &rows[i]) {
+			return
+		}
+	}
+	q.Range, q.ReadFailures, q.rangeFailed = rows, 0, false
+}
+
+func failed(q *Queue, rangeRead bool) {
+	q.ReadFailures++
+	q.rangeFailed = rangeRead
+}
+
+// page counts a slow GetDLQTasks toward the slow-read hold but not a failed
+// one: that holds only its queue.
+func (l *Lane) page(ctx context.Context, q *Queue, size int, token []byte) ([]Row, []byte, bool) {
+	start := l.now()
+	rows, next, err := l.r.GetDLQTasks(ctx, q.Category, l.o.Cluster, size, token)
+	l.observe(start, nil)
+	return rows, next, err == nil
+}
+
+func (l *Lane) lookup(ctx context.Context, r *Row) bool {
+	if !r.Decodable {
+		return true
+	}
+	id := r.Run.NamespaceID
+	found, ok := l.found[id]
+	if !ok {
+		start := l.now()
+		var err error
+		found, err = l.r.GetNamespace(ctx, id)
+		l.observe(start, err)
+		if err != nil {
+			return false
+		}
+		l.found[id] = found
+	}
+	r.NamespaceFound = found
+	return true
+}
+
+func (l *Lane) observe(start time.Time, err error) {
+	if now := l.now(); err != nil || now.Sub(start) > slowRead {
+		l.guards.LastSlowRead = now
+	}
+}
+
+func fresh(qs []Queue, p Plan) bool {
+	return slices.ContainsFunc(qs, func(q Queue) bool {
+		return q.Front != nil && !slices.ContainsFunc(p.Escalations, func(e Escalation) bool { return e.Queue == q.Name })
+	})
+}
+
+func (l *Lane) readGuards(ctx context.Context) {
+	start := l.now()
+	serving, err := l.r.DeepHealthCheck(ctx)
+	l.observe(start, err)
+	l.guards.History = reading(l.guards.History, err == nil && serving, l.now())
+
+	start = l.now()
+	c, err := l.r.DescribeCluster(ctx)
+	l.observe(start, err)
+	l.guards.Matching = reading(l.guards.Matching, err == nil && c.MatchingMembers > 0, l.now())
+	l.guards.Worker = reading(l.guards.Worker, err == nil && c.WorkerMembers > 0, l.now())
+}
+
+func reading(g Guard, ok bool, at time.Time) Guard {
+	g.OK, g.ReadAt = ok, at
+	if !ok {
+		g.LastBad = at
+	}
+	return g
 }

@@ -121,6 +121,9 @@ type Queue struct {
 	Failures     int
 	FailedMax    int64
 	NotBefore    time.Time
+	// rangeFailed says the failed read to retry is the range read, not the
+	// front read.
+	rangeFailed bool
 }
 
 type RepeatKind string
