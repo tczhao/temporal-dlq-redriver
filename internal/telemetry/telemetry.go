@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -125,11 +126,39 @@ func (t *Telemetry) Summarize(r lane.Report) {
 	}
 }
 
-func (t *Telemetry) DrainPlan(p lane.DrainPlan) {}
+func (t *Telemetry) DrainPlan(p lane.DrainPlan) {
+	c := categories[p.Category]
+	t.log.Info("drain plan", "task_category", c, "min_id", p.Min, "through", p.Through, "jobs", p.Jobs, "cleanup_jobs", p.CleanupJobs, "age", duration(p.Age))
+	for _, typ := range slices.Sorted(maps.Keys(p.Types)) {
+		t.log.Info("drain rows", "task_category", c, "task_type", string(typ), "rows", p.Types[typ])
+	}
+	for _, r := range p.Odd {
+		t.log.Warn("odd row", "task_category", c, "message_id", r.ID, "task_type", string(r.Type))
+	}
+}
 
-func (t *Telemetry) DrainJob(a lane.Action, r lane.Result) {}
+// DrainJob logs every outcome, a repeated one too: unlike Publish, it keeps
+// no memory of the last line.
+func (t *Telemetry) DrainJob(a lane.Action, r lane.Result) {
+	l := t.actionLine(a, r)
+	t.log.Log(context.Background(), l.level, l.msg, l.attrs...)
+}
 
-func (t *Telemetry) DrainEnd(r lane.DrainReport) {}
+func (t *Telemetry) DrainWait(c lane.Category, next time.Duration) {
+	t.log.Info("waiting", "task_category", categories[c], "next_check", duration(next))
+}
+
+func (t *Telemetry) DrainEnd(r lane.DrainReport) {
+	level := slog.LevelWarn
+	if r.Reason == lane.DrainThrough {
+		level = slog.LevelInfo
+	}
+	attrs := []any{"task_category", categories[r.Category], "min_id", r.Min, "through", r.Through, "jobs", r.Jobs, "reason", string(r.Reason)}
+	if r.Odd != nil {
+		attrs = append(attrs, "message_id", r.Odd.ID, "task_type", string(r.Odd.Type))
+	}
+	t.log.Log(context.Background(), level, "drain end", attrs...)
+}
 
 // line keeps age out of attrs: an escalation's front ages every tick, and
 // that alone is not a change.

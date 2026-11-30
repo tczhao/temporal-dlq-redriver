@@ -52,9 +52,7 @@ func cli(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	command := args[0]
 	switch command {
-	case "drain":
-		return errors.New("drain: not implemented yet")
-	case "run", "plan":
+	case "run", "plan", "drain":
 	default:
 		return fmt.Errorf("unknown command %q, want run, plan or drain", command)
 	}
@@ -66,8 +64,11 @@ func cli(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	mode := c.mode
-	if command == "plan" {
+	switch command {
+	case "plan":
 		mode = "dry-run"
+	case "drain":
+		mode = "drain"
 	}
 	tel := telemetry.New(telemetry.NewLogger(stdout), mode, version)
 	cc, err := admin.Dial(c.admin, grpc.WithChainUnaryInterceptor(count(tel)))
@@ -79,11 +80,17 @@ func cli(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if command == "plan" {
 		return plan(ctx, r, c, tel, wall{})
 	}
-	var w lane.Writer
-	if c.mode == "auto" {
-		w = admin.NewWriter(cc, c.batchSize)
+	if command == "drain" {
+		return drain(ctx, r, writer(cc, c.batchSize, c.write), c, tel, wall{})
 	}
-	return run(ctx, r, w, c, tel, wall{})
+	return run(ctx, r, writer(cc, c.batchSize, c.mode == "auto"), c, tel, wall{})
+}
+
+func writer(cc *grpc.ClientConn, batchSize int, writes bool) lane.Writer {
+	if !writes {
+		return nil
+	}
+	return admin.NewWriter(cc, batchSize)
 }
 
 func count(tel *telemetry.Telemetry) grpc.UnaryClientInterceptor {
@@ -94,17 +101,22 @@ func count(tel *telemetry.Telemetry) grpc.UnaryClientInterceptor {
 	}
 }
 
-// parse registers every flag for both commands, so plan can run with the
-// lane's own arguments; plan never writes whatever --mode says.
+// parse registers every lane flag for every command, so plan and drain can run
+// with the lane's own arguments; --mode never makes either write.
 func parse(command string, args []string, stderr io.Writer) (config, error) {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var c config
 	define(fs, &c)
+	if command == "drain" {
+		fs.IntVar(&c.category, "category", 0, "the queue to drain: 1 transfer, 2 timer or 4 visibility")
+		fs.Int64Var(&c.through, "through", -1, "the last message ID to merge; above the queue's last ID it is clamped to it")
+		fs.BoolVar(&c.write, "write", false, "merge; without it, print the plan")
+	}
 	if err := fs.Parse(args); err != nil {
 		return config{}, err
 	}
-	if err := validate(c); err != nil {
+	if err := validate(command, c); err != nil {
 		return config{}, err
 	}
 	return c, nil
@@ -134,7 +146,8 @@ func define(fs *flag.FlagSet, c *config) {
 	fs.BoolVar(&c.allowUntested, "allow-untested-version", false, "allow writes on a server version outside the tested range")
 }
 
-func validate(c config) error {
+func validate(command string, c config) error {
+	draining := command == "drain"
 	checks := []struct {
 		flag string
 		ok   bool
@@ -153,6 +166,8 @@ func validate(c config) error {
 		{"repeat-window", c.lane.RepeatWindow > 0, "must be above 0"},
 		{"slow-read", c.lane.SlowRead > 0, "must be above 0"},
 		{"poll", c.lane.Poll > 0, "must be above 0"},
+		{"category", !draining || c.category == 1 || c.category == 2 || c.category == 4, "must be 1, 2 or 4"},
+		{"through", !draining || c.through >= 0, "is required: a message ID, 0 or above"},
 	}
 	for _, check := range checks {
 		if !check.ok {
@@ -194,20 +209,51 @@ func run(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telem
 	return nil
 }
 
-// newLane reads DescribeCluster first: the cluster name decides which queues
-// are in scope.
+// drain prints the plan without a Writer, and drains with one.
+func drain(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telemetry.Telemetry, clock lane.Clock) error {
+	o, err := options(ctx, r, c, clock)
+	if err != nil {
+		return err
+	}
+	d := lane.DrainOptions{Options: o, Category: lane.Category(c.category), Through: c.through, Job: tel.DrainJob, Wait: tel.DrainWait}
+	if w == nil {
+		p, err := lane.PlanDrain(ctx, r, d)
+		if err != nil {
+			return err
+		}
+		tel.DrainPlan(p)
+		return nil
+	}
+	report := lane.Drain(ctx, r, w, d)
+	tel.DrainEnd(report)
+	if report.Reason != lane.DrainThrough {
+		return fmt.Errorf("drain stopped: %s", report.Reason)
+	}
+	return nil
+}
+
 func newLane(ctx context.Context, r lane.Reader, w lane.Writer, c config, clock lane.Clock) (*lane.Lane, error) {
-	cluster, err := r.DescribeCluster(ctx)
+	o, err := options(ctx, r, c, clock)
 	if err != nil {
 		return nil, err
 	}
-	return lane.New(r, w, lane.Options{
+	return lane.New(r, w, o), nil
+}
+
+// options reads DescribeCluster first: the cluster name decides which queues
+// are in scope.
+func options(ctx context.Context, r lane.Reader, c config, clock lane.Clock) (lane.Options, error) {
+	cluster, err := r.DescribeCluster(ctx)
+	if err != nil {
+		return lane.Options{}, err
+	}
+	return lane.Options{
 		Cluster:       cluster.Name,
 		ServerVersion: cluster.ServerVersion,
 		AllowUntested: c.allowUntested,
 		Config:        c.lane,
 		Clock:         clock,
-	}), nil
+	}, nil
 }
 
 func loop(ctx context.Context, clock lane.Clock, every time.Duration, tick func(context.Context)) {

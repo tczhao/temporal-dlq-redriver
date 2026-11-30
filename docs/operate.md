@@ -40,6 +40,9 @@ The lane dials one frontend, TLS-verified unless `--insecure`, with an optional 
 | `--poll` | `5s` | DescribeDLQJob interval while a job runs |
 | `--allow-untested-version` | off | Allow writes on a server version outside the tested range |
 | `--metrics-addr` | `:9090` | Where `/metrics` is served |
+| `--category` | none | `drain` only: 1, 2 or 4 |
+| `--through` | none | `drain` only: the last message ID to merge; clamped to the queue's last ID |
+| `--write` | off | `drain` only: merge; without it `drain` prints the plan |
 
 **Constants, not flags:** two failed or cancelled jobs in a row for `merge-failed`; three read failures in a row at one min for `odd`; a guard with no reading for 2 ticks is unknown; guards every 30 s during a job wait; `NotBefore` of 5 min after a foreign job; drain's plan reads at most 10 pages of 100.
 
@@ -114,7 +117,7 @@ Prometheus `/metrics` on port 9090 (`--metrics-addr`, default `:9090`).
 
 ### Logs
 
-JSON to stdout. The logger keeps an allowlist of fields (time, level, msg, queue, in_scope, task_category, task_type, min_id, max_id, front_id, message_id, rows, age, method, code, action, result, reason, mode) and drops anything else. Server errors are logged as method and code only. Volume: one line per change, a few KB a day.
+JSON to stdout. The logger keeps an allowlist of fields (time, level, msg, queue, in_scope, task_category, task_type, min_id, max_id, front_id, message_id, rows, age, method, code, action, result, reason, mode, through, jobs, cleanup_jobs, next_check) and drops anything else. Server errors are logged as method and code only. Volume: one line per change, a few KB a day.
 
 ## Example alerts
 

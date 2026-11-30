@@ -129,7 +129,9 @@ temporal-dlq-redriver drain --category <id> --through <message-id> --write    me
 - **With the lane in auto.** The server's one-job-per-queue rule and the pre-check make each wait out the other's job.
 - **Refreshes** during a backlog drain are occasional and use tdbg `workflow refresh-tasks` (`tools/tdbg/tdbg_commands.go:164`).
 - **Repeat memory.** Drain's merges live in its own process, not the lane's repeat map, so a drained run that parks again gets one lane merge before its refresh.
-- **Done** when min passes `--through`, at an odd row, or after two failed or cancelled jobs in a row.
+- **Done** when min passes `--through`, at an odd row, after two failed or cancelled jobs in a row, on a bad guard, or on a failed read. Exit 0 only when `--through` is reached; otherwise non-zero, with the reason on the last line.
+- **Waiting.** When a foreign job holds the queue, drain prints one `waiting` line and sleeps until the next check.
+- **Re-runs.** The cleanup pause lives in the process, so an interrupted drain that is re-run does not keep it; the next job can start at once.
 
 No request queue, no exec into a pod, no range refresh.
 

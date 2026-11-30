@@ -163,15 +163,26 @@ func TestAnOddRowEndsTheDrainAfterTheRowsBeforeIt(t *testing.T) {
 	}
 }
 
-// execute.md:124: "A running job is waited out, re-checked every 5 min, without counting a failure"; execute.md:58; execute.md:238, test 13.
+// execute.md:124: "A running job is waited out, re-checked every 5 min, without counting a failure"; execute.md:58; execute.md:238, test 13. The owner added one `waiting` line per wait, not per poll.
 func TestADrainWaitsOutAForeignJobWithoutCountingAFailure(t *testing.T) {
 	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
 	f.job = &job{jobPlan: jobPlan{runs: 7 * time.Minute}, queue: f.queue(lane.Transfer), start: now}
+	var waits []time.Duration
+	o := draining(f, lane.Transfer, 10)
+	o.Wait = func(c lane.Category, next time.Duration) {
+		if c != lane.Transfer {
+			t.Errorf("waiting on category %d, want transfer", c)
+		}
+		waits = append(waits, next)
+	}
 
-	r, _ := drained(t.Context(), f, draining(f, lane.Transfer, 10))
+	r, _ := drained(t.Context(), f, o)
 	// Seen running twice: had each counted a failure, the drain would end merge-failed.
 	if got, want := since(f, "DescribeLatestJob"), []time.Duration{0, 5 * time.Minute, 10 * time.Minute}; !slices.Equal(got, want) {
 		t.Errorf("pre-checks at %v, want %v: every 5 min until the foreign job ended", got, want)
+	}
+	if want := []time.Duration{5 * time.Minute, 5 * time.Minute}; !slices.Equal(waits, want) {
+		t.Errorf("waiting lines %v, want %v: one per wait, each 5 min to the next check", waits, want)
 	}
 	if got, cancels := since(f, "MergeDLQTasks"), len(f.seen("CancelDLQJob")); !slices.Equal(got, []time.Duration{10 * time.Minute}) || cancels != 0 {
 		t.Errorf("merges at %v and %d cancels, want one merge at 10 min and no cancel", got, cancels)

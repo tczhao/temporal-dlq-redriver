@@ -266,7 +266,7 @@ func TestLinesAreLoggedOncePerChange(t *testing.T) {
 	}
 }
 
-// execute.md:120: the drain plan gives "rows per task type (odd rows counted), the front's age, the jobs it would run and how many are paced cleanup jobs"; execute.md:123: an odd row is "reported with its message ID and task type"; execute.md:149: "Message IDs are allowed in logs". Every job outcome is a line, a repeated one too, and the drain ends with one summary line.
+// execute.md:120: the drain plan gives "rows per task type (odd rows counted), the front's age, the jobs it would run and how many are paced cleanup jobs"; execute.md:123: an odd row is "reported with its message ID and task type"; execute.md:149: "Message IDs are allowed in logs". Every job outcome is a line, a repeated one too, and the drain ends with one summary line. The owner added a `waiting` line, so a wait for a foreign job is never silent.
 func TestDrainLines(t *testing.T) {
 	var out bytes.Buffer
 	tel := telemetry.New(telemetry.NewLogger(&out), "drain", "v0.5.0")
@@ -301,6 +301,11 @@ func TestDrainLines(t *testing.T) {
 		}, []string{
 			`{"level":"INFO","msg":"action","mode":"drain","action":"merge","task_category":"transfer","min_id":1,"max_id":10,"rows":10,"result":"failed"}`,
 			`{"level":"INFO","msg":"action","mode":"drain","action":"merge","task_category":"transfer","min_id":1,"max_id":10,"rows":10,"result":"failed"}`,
+		}},
+		{"waiting out a foreign job", func() {
+			tel.DrainWait(lane.Transfer, 5*time.Minute)
+		}, []string{
+			`{"level":"INFO","msg":"waiting","task_category":"transfer","next_check":"5m0s"}`,
 		}},
 		{"stopped at an odd row", func() {
 			tel.DrainEnd(lane.DrainReport{Category: lane.Transfer, Through: 1000, Min: 700, Jobs: 2, Reason: lane.DrainReason(lane.EscalateOdd), Odd: &lane.OddRow{ID: 700, Type: lane.TransferActivityTask}})

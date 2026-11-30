@@ -62,6 +62,9 @@ type Lane struct {
 	repeat  map[RunKey]RepeatEntry
 	denied  bool
 	found   map[string]bool
+	// drain is the one category a drain works on, 0 for the lane.
+	drain   Category
+	through int64
 }
 
 // New starts a lane. A nil Writer is dry-run: the lane decides and reports
@@ -75,6 +78,7 @@ func New(r Reader, w Writer, o Options) *Lane {
 		version: o.ServerVersion,
 		guards:  Guards{History: start, Matching: start, Worker: start},
 		repeat:  map[RunKey]RepeatEntry{},
+		found:   map[string]bool{},
 	}
 }
 
@@ -100,7 +104,7 @@ func (l *Lane) Tick(ctx context.Context) Report {
 		if plan.Action.Kind != Candidate {
 			break
 		}
-		l.readRange(ctx, l.queue(plan.Action.Category))
+		l.readRange(ctx, l.queue(plan.Action.Category), l.o.Config.JobRows)
 		plan = Decide(l.input())
 	}
 	result := l.act(ctx, l.input(), plan.Action)
@@ -119,6 +123,8 @@ func (l *Lane) input() Input {
 		Guards:       l.guards,
 		VersionOK:    supported(l.version) || l.o.AllowUntested,
 		AccessDenied: l.denied,
+		Drain:        l.drain != 0,
+		Through:      l.through,
 		Config:       l.o.Config,
 	}
 }
@@ -155,14 +161,17 @@ func (l *Lane) reconcile(listed []Queue) {
 	for _, q := range l.queues {
 		prev[q.Name] = q
 	}
-	l.queues = make([]Queue, len(listed))
-	for i, q := range listed {
+	l.queues = make([]Queue, 0, len(listed))
+	for _, q := range listed {
 		q.Category, q.InScope = l.scope(q.Name)
+		if l.drain != 0 && q.Category != l.drain {
+			continue
+		}
 		q.LastMovedAt = now
 		if p, seen := prev[q.Name]; seen {
 			q = carry(q, p)
 		}
-		l.queues[i] = q
+		l.queues = append(l.queues, q)
 	}
 }
 
@@ -203,7 +212,7 @@ func (l *Lane) reread(ctx context.Context, q *Queue) {
 	switch {
 	case !q.InScope || q.Count == 0:
 	case q.rangeFailed:
-		l.readRange(ctx, q)
+		l.readRange(ctx, q, l.o.Config.JobRows)
 	case q.Front == nil || q.ReadFailures > 0:
 		l.readFront(ctx, q)
 	}
@@ -221,10 +230,10 @@ func (l *Lane) readFront(ctx context.Context, q *Queue) {
 	}
 }
 
-func (l *Lane) readRange(ctx context.Context, q *Queue) {
+func (l *Lane) readRange(ctx context.Context, q *Queue, limit int) {
 	var rows []Row
 	var token []byte
-	for len(rows) < l.o.Config.JobRows {
+	for len(rows) < limit {
 		page, next, ok := l.page(ctx, q, pageSize, token)
 		if !ok {
 			failed(q, true)
@@ -236,7 +245,7 @@ func (l *Lane) readRange(ctx context.Context, q *Queue) {
 		}
 		token = next
 	}
-	rows = slices.DeleteFunc(rows[:min(len(rows), l.o.Config.JobRows)], func(r Row) bool { return r.ID > q.Last })
+	rows = slices.DeleteFunc(rows[:min(len(rows), limit)], func(r Row) bool { return r.ID > q.Last })
 	if len(rows) == 0 {
 		failed(q, true)
 		return
