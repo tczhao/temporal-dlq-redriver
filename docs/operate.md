@@ -1,0 +1,316 @@
+# operate
+
+Drill-down of components 5 to 8 in [PLAN.md](../PLAN.md): connection and configuration, deploy, telemetry, example alerts, runbooks and the e2e harness. Server facts are from Temporal v1.30.4 source, paths relative to `go.temporal.io/server@v1.30.4`.
+
+## TL;DR
+
+The lane dials one frontend, TLS-verified unless `--insecure`, with an optional bearer token, and needs a system admin claim; every threshold is a flag, and the few fixed counts are listed as constants. It ships as an image, binaries and a Helm chart with one replica and no Kubernetes API access, exports eight `temporal_dlq_` metrics and five example alert rules, and has runbooks for a backlog drain, each escalation, a long hold, lane down and purge. An e2e harness on Temporal v1.30.8 runs 14 scenarios on Postgres and on Cassandra, with no failpoints.
+
+## Connection
+
+| Flag | Meaning |
+|---|---|
+| `--address` | `host:port` of a frontend that serves AdminService |
+| `--tls-ca` | CA bundle used to verify the server; the system roots when unset |
+| `--tls-cert`, `--tls-key` | Client certificate for mTLS |
+| `--tls-server-name` | The name to verify, when it differs from the address |
+| `--token-file` | A bearer token for authorizers, sent as `authorization: Bearer <token>` |
+| `--insecure` | Plaintext. The only way to turn TLS off |
+
+- **Secure by default.** TLS verification is on unless `--insecure`; there is no flag that keeps TLS but skips verification. `--token-file` together with `--insecure` is refused, so a bearer token never travels in plaintext.
+- **Permission.** Every AdminService method has cluster scope and admin access (`common/api/metadata.go:210-211`). With the default authorizer that means a system admin claim (`common/authorization/default_authorizer.go:47-61`). All nine of the lane's methods are AdminService.
+- **What limits the lane.** An admin claim allows every AdminService method, purge included. The limit is in code: the `Reader` and `Writer` split, no purge or AddTasks symbol, the allowlist interceptor, and no `Writer` in dry-run ([flow.md](flow.md#admin-client)).
+- **Temporal Cloud** is unsupported: it exposes no AdminService.
+
+## Configuration
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--mode` | `dry-run` | `dry-run` or `auto` |
+| `--tick` | `30s` | One cadence for everything |
+| `--cutoff` | `6h` | Age past which a non-exempt row goes to a person |
+| `--quiet` | `10m` | No new park in the queue for this long; also the guard stability window |
+| `--job-rows` | `500` | Rows per merge job |
+| `--batch-size` | `25` | Server BatchSize per job |
+| `--job-deadline` | `5m` | From the later of the job's server StartTime and our first successful Describe to CancelDLQJob |
+| `--cleanup-rows` | `100` | Most `DELETE_HISTORY_EVENT` rows per job |
+| `--cleanup-pause` | `5m` | `NotBefore` after a job holding such rows, whatever its outcome |
+| `--repeat-window` | `24h` | How long after our action a park counts as a repeat |
+| `--slow-read` | `1s` | A `Reader` call slower than this holds lane actions for the quiet window |
+| `--poll` | `5s` | DescribeDLQJob interval while a job runs |
+| `--allow-untested-version` | off | Allow writes on a server version outside the tested range |
+
+**Constants, not flags:** two failed or cancelled jobs in a row for `merge-failed`; three read failures in a row at one min for `odd`; a guard with no reading for 2 ticks is unknown; guards every 30 s during a job wait; `NotBefore` of 5 min after a foreign job; drain's plan reads at most 10 pages of 100.
+
+**Time to park is per cluster.** It depends on `history.TaskDLQUnexpectedErrorAttempts` (default 70, about 76 min with back-off up to 3 min; `common/dynamicconfig/constants.go:2496-2500`). A cluster with another value parks sooner or later, so its rows reach the cutoff after a different time in the DLQ. Terminal errors park on the first failure whatever the setting.
+
+## Persistence backends
+
+| Backend | What the lane relies on | Source |
+|---|---|---|
+| Postgres, MySQL | IDs allocated as max + 1; front-only range delete; count is `last - min + 1` | `common/persistence/sql/queue_v2.go:62-77, 260-272, 463`; MySQL shares the SQL code |
+| Cassandra | The same: max + 1, the same delete helper, the same count. The delete runs before min advances, so jobs are capped by rows read, not by arithmetic on min | `common/persistence/cassandra/queue_v2_store.go:111-131, 244-300, 285-296, 436-465` |
+
+The e2e matrix runs Postgres and Cassandra. `history.TaskDLQEnabled` defaults to true; its upstream description wrongly says the DLQ is only implemented for Cassandra (`common/dynamicconfig/constants.go:2490-2494`).
+
+## Deploy
+
+The repo ships an image and a Helm chart (`deploy/chart`). Outside Kubernetes the same binary runs as a container or a plain process; it needs nothing but the frontend.
+
+| Object | Notes |
+|---|---|
+| Deployment | `replicas: 1`, `strategy: Recreate`, `automountServiceAccountToken: false`, `terminationGracePeriodSeconds: 30` |
+| Service | Port `metrics` 9090, `/metrics` |
+| ServiceMonitor | Optional |
+| NetworkPolicy | Optional, ingress only: scrapes on 9090 from a namespace the values name. Egress stays open |
+
+No Role or RoleBinding. The chart creates no Secret: TLS files and the token file mount from a Secret the values name. Pod security: `runAsNonRoot`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`. Requests 20m CPU and 64Mi memory, limit 128Mi; measure and adjust.
+
+**Run exactly one instance per cluster.** There is no Lease. A second instance, from a node partition or a manual scale-up, can at worst run a second job on a different queue: the server allows one job per queue, and refresh is idempotent.
+
+### Release
+
+| Piece | Choice |
+|---|---|
+| Trigger | A version tag `vX.Y.Z` on the default branch; CI runs unit tests and the e2e matrix first |
+| Image | `ghcr.io/tczhao/temporal-dlq-redriver:vX.Y.Z`, multi-arch (amd64, arm64), a static Go binary on a distroless non-root base; deploy by digest |
+| Binaries | `temporal-dlq-redriver` for linux and darwin, amd64 and arm64, with a checksums file: `drain` runs on an operator's machine |
+| Chart | `deploy/chart`, its `appVersion` set to the image tag in the same release, published as an OCI artifact to the same registry |
+| Server range | Each release states the server version range it was tested against, the range its version gate allows |
+| Build | Go 1.25.8 or later: the server module declares `go 1.25.8` (`go.mod:3`) |
+| Licences | `LICENSE` (Apache-2.0) and a generated third-party notices file, in the image and beside the binaries, which carries the MIT licences of `go.temporal.io/server` (the proto packages compiled in) and `go.temporal.io/api` |
+
+## Telemetry
+
+### What the server already emits
+
+| Metric | Labels | Tells us | Source |
+|---|---|---|---|
+| `dlq_writes` counter | `task_category`, `namespace_state` | every park, in real time | `service/history/queues/dlq_writer.go:105-109`, `common/metrics/metric_defs.go:1052-1055` |
+| `dlq_message_count` gauge | `task_category` | depth, but only every 3 h | `common/persistence/dlq_metrics_emitter.go:18, 114` |
+| `task_terminal_failures` counter | | tasks heading to the DLQ | `metric_defs.go:822-825` |
+| `task_dlq_failures` counter | | tasks that failed to reach the DLQ and keep retrying in memory | `metric_defs.go:826-829` |
+| `task_errors` counter | | unexpected task errors | `metric_defs.go:818-821` |
+
+The exported name of `dlq_writes` is `dlq_writes` or `dlq_writes_total` depending on the metrics reporter (unverified); the example alert covers both. Nothing reports row age or our actions.
+
+### What the lane emits
+
+Prometheus `/metrics` on port 9090.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `temporal_dlq_rows` | gauge | `task_category` |
+| `temporal_dlq_oldest_age_seconds` | gauge | `task_category` |
+| `temporal_dlq_escalated_rows` | gauge | `reason`: old, repeat, merge-failed, odd |
+| `temporal_dlq_holds` | gauge, 1 or 0 | `reason`: version, access, job, quiet, read, history, matching, worker |
+| `temporal_dlq_actions_total` | counter | `action`: merge, refresh; `result`: ok, failed, cancelled, gone |
+| `temporal_dlq_admin_errors_total` | counter | `method`: the nine allowlisted; `code`: gRPC codes |
+| `temporal_dlq_last_probe_timestamp_seconds` | gauge | |
+| `temporal_dlq_info` | gauge, 1 | `mode`, `version`, `server_version` |
+
+`result` has the four values in the table: only a merge ends `cancelled`, and only a refresh ends `gone` (NotFound: the run no longer exists). `holds` is 1 for a reason while any queue has that hold. `info{mode}` is the configured mode, even while the version gate forces dry-run. `task_category` takes the server's own names (transfer, timer, visibility) plus `other` for every out-of-scope queue, so alert 1 can join the lane's rows with the server's `dlq_writes` for the in-scope categories. `oldest_age_seconds` is the cached front's age. `escalated_rows` counts the rows of queues blocked at the front, by the front's reason. Every label comes from a closed set; `info` carries the two version strings, one value each. No namespace, workflow, run or message ID is ever a label.
+
+### Logs
+
+JSON to stdout. The logger keeps an allowlist of fields (level, msg, task_category, task_type, min_id, max_id, front_id, message_id, rows, age, method, code, action, result, reason, mode) and drops anything else. Server errors are logged as method and code only. Volume: a few KB a day in auto; in dry-run the plan repeats every 10 min, about 150 to 300 KB a day.
+
+## Example alerts
+
+Five rules ship in `deploy/alerts/` as an example Prometheus rule file. They assume one Prometheus per cluster; where one Prometheus scrapes several, add the cluster label to every `by` and `on`.
+
+| # | Alert | Expression | For | Why |
+|---|---|---|---|---|
+| 1 | New parks not cleared | `sum by (task_category) (increase(dlq_writes{task_category=~"transfer\|timer\|visibility"}[6h] offset 20m)) > 0 unless on (task_category) max by (task_category) (temporal_dlq_rows) == 0` | | Parks between 6 h 20 min and 20 min ago, and the queue is not reported empty. Built from the server's counter, so it fires even when the lane is down. Use `dlq_writes_total` where the reporter adds the suffix. In-scope categories only: the server labels the others `outbound`, `replication` and so on, while the lane reports them as `other`, so they could never join. Their parks reach a person through alert 3 (`odd`), or alert 4 while the lane is down |
+| 2 | Old rows | `max(temporal_dlq_escalated_rows{reason="old"}) > 0 and on () max(temporal_dlq_info{mode="auto"}) > 0` | 10m | The lane handed rows over at the cutoff. Gated on the configured mode being auto, because in dry-run every row ages into `old`; a version-forced dry-run still fires it |
+| 3 | Needs a person | `max by (reason) (temporal_dlq_escalated_rows{reason!="old"}) > 0` | 30m | `repeat`, `merge-failed` or `odd` rows |
+| 4 | Lane down | `time() - max(temporal_dlq_last_probe_timestamp_seconds) > 900 or max(up{job="temporal-dlq-redriver"}) == 0 or absent(up{job="temporal-dlq-redriver"})` | 1m | No good probe for 15 min, or the target is down or gone. A job wait is about 5 min, and just under 10 when the first successful Describe comes late, so 15 min leaves a clear margin |
+| 5 | Held | `max by (reason) (temporal_dlq_holds{reason!="quiet"}) == 1` | 1h | A hold other than `quiet` on any queue for an hour: the lane is not acting on rows it otherwise would. `version` and `access` never clear by themselves |
+
+Age counts from a task's creation or due time, so alert 2 fires no later than 6 h after a park, and earlier for tasks that retried before parking.
+
+## Runbooks
+
+### Drain a backlog
+
+Every adopter starts with one. In auto, visibility rows and timer cleanup rows drain on their own at any age; the rest needs a person.
+
+1. See what is there, counts only: `temporal-dlq-redriver plan`. Per queue: rows, front age, rows per task type, escalations.
+2. If you need IDs, read with your own access and keep the file local; never paste workflow IDs into tickets or chat: `tdbg dlq --dlq-version v2 read --dlq-type <id> --max-message-count 100 --output-filename <local file>`.
+3. Decide per queue:
+
+   | Queue | Default | Why |
+   |---|---|---|
+   | visibility (4) | merge all | safe at any age ([policy.md](policy.md#age-exemptions)) |
+   | timer (2), only `DELETE_HISTORY_EVENT` | merge all, at the cleanup pace | safe at any age |
+   | timer (2), other types | product call | late timers fire at once |
+   | transfer (1) | product call | re-delivers work late. Default schedule overlap is Skip (`service/worker/scheduler/workflow.go:1200-1207`), so a stuck scheduled run blocked newer runs rather than racing them |
+
+4. Plan the drain: `temporal-dlq-redriver drain --category <id> --through <message-id>`. Read the plan, then run it again with `--write`. 500-row jobs, at most 100 cleanup rows a job with 5 min after each such job, G1, G3 and G4 between jobs. It stops at an odd row and reports it. Re-run at any point; min is its progress.
+5. A run that parks again after the drain: in auto, the lane merges it once more, then refreshes it. To refresh one by hand: `tdbg --namespace <ns> workflow refresh-tasks --workflow-id <id> --run-id <id>` (`tools/tdbg/tdbg_commands.go:164`).
+6. Purge what you decided to drop (below). Merge and purge are both front-only, so work in ID order.
+7. Done when `temporal_dlq_escalated_rows{reason="old"}` is 0. Then switch to auto.
+
+Drain moves about 1,000 to 3,000 rows a minute (estimate); cleanup rows about 1,100 an hour, so 10k cleanup rows take about 9 h.
+
+### Handle an escalation
+
+1. From the alert: category and reason. Then `temporal-dlq-redriver plan` for the escalation line: rows, front ID, age.
+2. By reason:
+
+   | Reason | Meaning | Do |
+   |---|---|---|
+   | `old` | Not merged within the cutoff: guards held, the outage ran past about 5 h 45 min, or it was backlog | Product call: drain, refresh selected runs with tdbg, or purge. `temporal_dlq_holds` shows why the lane held |
+   | `repeat` | The run parked again after the lane's refresh, its refresh failed, or a visibility run parked again after a merge | Read its rows with tdbg; describe the run; fix the cause; then drain or purge its rows |
+   | `merge-failed` | Two jobs in a row failed or were cancelled | Check the worker service: it runs the job workflow. Check for rows of a deleted namespace: AddTasks rejects them NotFound and the job fails (`service/history/shard/context_impl.go:860-864`, `service/worker/dlq/workflow.go:415-425`); purge those. `tdbg dlq --dlq-version v2 list` gives the queue name; describe workflow `manage-dlq-tasks-<queue name>` in the system namespace for the last job. Then drain. It also clears once min passes the failed job's max |
+   | `odd` | An undecodable row, an unknown task type, a namespace that no longer exists, a queue unreadable three times in a row, or a queue out of scope (replication, cross-cluster, outbound) | Read with tdbg; merge with tdbg or purge (rows of a deleted namespace can only be purged); tell the maintainers if a new task type is due |
+
+3. The escalation clears itself when its rows leave the DLQ.
+
+### A long hold
+
+Alert 5 names the reason; `temporal-dlq-redriver plan` shows which queue.
+
+| Reason | Do |
+|---|---|
+| `version` | The server is outside the tested range: upgrade the lane, or set `--allow-untested-version` after reading the release notes |
+| `access` | A write was denied: fix the credentials or authorizer, then restart |
+| `job` | A foreign job holds the queue: describe workflow `manage-dlq-tasks-<queue name>` in the system namespace; let it finish or stop it yourself |
+| `read` | GetDLQTasks fails for that queue: read its front with tdbg. Three failures in a row at one min escalate it `odd` |
+| `history` | History unhealthy, or admin reads failing or slow: check the database and the history hosts |
+| `matching`, `worker` | That ring has no members: check the service |
+
+### Lane down
+
+1. Process or pod status and restarts.
+2. Logs: the last error code per method. Unavailable: the frontend. PermissionDenied or Unauthenticated: credentials or the authorizer (hold `access`; fix, then restart). Hold `version`: compare `temporal_dlq_info{server_version}` with the tested range.
+3. Nothing is lost while it is down: rows stay in the DLQ, and alert 1 still fires from the server's counter.
+
+### Purge via tdbg
+
+A person, with their own access, never from the lane. The lane needs no pause: its pre-check sees your PURGE job running and waits it out. If the lane's merge is running, your purge call returns that job's token without an error (`service/frontend/admin_handler.go:2069-2105`; SDK `internal/internal_workflow_client.go:1792`); step 4 catches it.
+
+1. `tdbg dlq --dlq-version v2 list`: queues, last message ID, count.
+2. `tdbg dlq --dlq-version v2 read --dlq-type <id> --max-message-count <n> --output-filename <local file>`: pick X. Purge deletes every row with ID up to X, from the front.
+3. `tdbg dlq --dlq-version v2 purge --dlq-type <id> --last-message-id <X>`. Always pass `--last-message-id`: without it tdbg asks once, then purges the whole queue (`tools/tdbg/dlq_v2_service.go:300-308`).
+4. `tdbg dlq --dlq-version v2 job describe --job-token <token from step 3>`: expect operation PURGE and max message ID X. If it says MERGE you got the lane's job; wait and retry.
+5. `tdbg dlq --dlq-version v2 list`: the count dropped as expected.
+
+`--dlq-type` is the category ID (`tools/tdbg/dlq_v2_service.go:386-409`): 1 transfer, 2 timer, 4 visibility, 7 outbound (`service/history/tasks/category.go:21-27`). `--dlq-version` defaults to v2 (`tools/tdbg/tdbg_commands.go:56-66`).
+
+## e2e
+
+### Setup
+
+| Piece | Choice |
+|---|---|
+| Cluster | kind or docker compose, one node |
+| Database | a matrix: Postgres 16 for persistence and visibility; Cassandra for persistence with Postgres 16 for visibility, since 1.30 has no Cassandra visibility store (`common/persistence/visibility/store/` holds only `elasticsearch` and `sql`) |
+| Schema | `temporal-sql-tool` and `temporal-cassandra-tool` (`tools/sql`, `tools/cassandra`) create and update the schemas before the server starts; the harness then registers the test namespace through the frontend |
+| Fault injection | toxiproxy in front of the database: one listener for history persistence, one for visibility. Cassandra behind toxiproxy needs `disableInitialHostLookup: true`, or the driver dials the hosts it discovers (`common/config/config.go:375-376`) |
+| Temporal | `temporalio/server:1.30.8`, one container per service, each started with `--service` set to frontend, history, matching or worker (`cmd/server/main.go:137`), so each can be stopped or paused; file-based dynamic config with `history.TaskDLQUnexpectedErrorAttempts: 3` |
+| Lane | the real image, `--mode auto --cutoff=3m --quiet=20s --job-deadline=30s`; scenario 1 runs it with `--mode dry-run` |
+| Test worker | Go SDK worker whose activity records each execution (workflow ID, activity ID, attempt) in a table, so "ran exactly once" is a query |
+| Driver | `go test ./test/e2e` |
+| Cadence | unit tests on every PR; e2e nightly and before release |
+| Wall time | about 20 to 30 min per backend (estimate) |
+
+### Parking on purpose
+
+| Category | How | Note |
+|---|---|---|
+| transfer | Stop matching; start a workflow (workflow task) and signal a waiting one so it schedules an activity (activity task) | Seconds at 3 attempts (unmeasured) |
+| timer | An activity with a retry policy fails once while matching is up; stop matching before the retry timer fires | `ACTIVITY_RETRY_TIMER` calls matching directly (`service/history/timer_queue_active_task_executor.go:518-601`) |
+| visibility | toxiproxy cuts the visibility listener | Only visibility tasks fail |
+| poison, parks on the first failure | `history.TaskDLQErrorPattern` set to a regex for that error | `service/history/queues/executable.go:594-615`, `common/dynamicconfig/constants.go:2507-2512` |
+| any, planted | Capture a real DLQ row's payload, then insert copies straight into the queue table at max + 1. A corrupted blob or unknown type makes an odd row; a namespace ID that does not exist makes a deleted-namespace row; a copy of a merged run's row makes that run re-park | Deterministic: no wait for parks, and IDs stay max + 1 (`common/persistence/sql/queue_v2.go:62-77`) |
+
+The attempts limit is read through a dynamic config function at check time (`executable.go:578`), so a file change applies without restart; the file poll interval is unverified. Stalls are deterministic too: `docker pause` on the worker container freezes a running job.
+
+### Scenarios
+
+| # | Scenario | Passes when |
+|---|---|---|
+| 1 | Detect in dry-run | A dry-run lane: parked transfer rows show as a planned merge; no `Writer` call |
+| 2 | Merge end to end | Matching back, auto: rows clear, each activity ran exactly once, the workflows complete |
+| 3 | G1 | toxiproxy adds 1 s to history's database: NOT_SERVING, no merge; latency removed: merge only after a full window of clean readings (20 s at `--quiet=20s`). toxiproxy refuses connections: no merge while refused, nor until clean for the window |
+| 4 | G2 | While parks keep coming, no merge; one quiet window after the last park, merge |
+| 5 | G3 | Matching scaled to 0: every merge and every refresh held (`matching`) |
+| 6 | G4 and a stuck job | Worker stopped: G4 holds new merges. Worker paused after the lane's first successful Describe of its job: cancelled at the deadline with no Describe first, `cancelled`; once more: second `cancelled`, `merge-failed`. Worker paused right after the pre-check: Describe never succeeds, no cancel, `failed` |
+| 7 | Repeat ladder | A planted copy of a merged transfer run's row: one refresh; another planted copy: `repeat`. A planted copy of a merged visibility run's row: `repeat` |
+| 8 | Age exemptions and pacing | Planted visibility rows and `DELETE_HISTORY_EVENT` rows older than the cutoff merge; an old `USER_TIMER` behind them stops the merge; a job holds at most 100 cleanup rows, one pause apart |
+| 9 | Foreign job | A person's slow tdbg merge (`--pagesize 1`) is running: the lane's pre-check sees it, the lane waits, never cancels |
+| 10 | Drain | Rows older than the cutoff: `drain` prints the plan, `--write` merges in 500-row jobs; `--through` above last is clamped; a planted odd row ends it and is reported; an interrupted drain re-run waits out the job left running, then finishes |
+| 11 | No IDs | Logs and `/metrics` contain none of the test's namespace names, workflow IDs or run IDs |
+| 12 | Kill during a job | The lane is killed while a job runs: no row lost, no activity run twice, never two jobs on one queue, and the restarted lane waits a quiet window and waits out the surviving job |
+| 13 | Deleted namespace | Planted rows with a namespace ID that does not exist: escalated `odd`, never merged, no `merge-failed` |
+| 14 | A person's default-max merge | A person's tdbg merge without `--last-message-id`, so its max is the queue's last ID, the max the lane would plan: waited out, never cancelled |
+
+## Decisions
+
+### O1. The new-park alert is built from the server's counter
+
+| Option | Cost |
+|---|---|
+| **`dlq_writes` 20 min old, unless the lane reports the queue empty (chosen)** | Depends on the server's metrics being scraped; the exported name varies by reporter |
+| The lane's rows alone | Silent whenever the lane is down, which is when it matters |
+| `dlq_writes` alone | Fires on every park, including those the lane heals |
+
+**Would change if** some deployments don't scrape the server's metrics.
+
+### O2. TLS on by default
+
+| Option | Cost |
+|---|---|
+| **Verify TLS unless `--insecure`; no token over plaintext (chosen)** | Plaintext deployments must say so explicitly |
+| Plaintext unless TLS flags are set | An adopter can send admin calls and a bearer token in the clear by omission |
+
+Not expected to change: it is a security default.
+
+### O3. The chart gives the lane no Kubernetes API access
+
+| Option | Cost |
+|---|---|
+| **No ServiceAccount token, no Role; everything comes from the frontend (chosen)** | Ring membership stands in for pod readiness |
+| Kubernetes reads for guards and a Lease | RBAC per cluster, and the lane only runs on Kubernetes |
+
+**Would change if** a guard needs a signal the frontend can't give.
+
+### O4. e2e without failpoints
+
+| Option | Cost |
+|---|---|
+| **14 scenarios, one of them a kill test (chosen)** | Kill timing is not deterministic |
+| Failpoints at each crash point | A build tag and paths that only exist for tests; the narrow windows they targeted (between a persisted record and a write) no longer exist |
+
+**Would change if** a restart bug appears that only a deterministic kill reproduces.
+
+## Tests, in TDD order
+
+Telemetry, through the public publish function:
+
+1. Every label value comes from a closed set: input carrying known IDs produces no label outside the enums.
+2. The logger drops fields outside the allowlist; server errors come out as method and code.
+3. A cleared escalation or hold drops its gauge to 0 rather than going stale.
+4. The probe timestamp moves only on a successful ListQueues.
+
+Alert rules: `promtool test rules` with synthetic series; each of the five fires and resolves; alert 1 under both counter names, and not for an `outbound` park; alert 5 not for `quiet`.
+
+Chart: `helm template` renders one replica, Recreate, `automountServiceAccountToken: false`, and no Role, RoleBinding or Secret.
+
+## Rough numbers
+
+| Item | Estimate |
+|---|---|
+| Series per cluster | about 30 lane series plus up to tens of admin-error series and about 45 Go runtime and process series |
+| Log volume | a few KB a day in auto; about 150 to 300 KB a day in dry-run |
+| Resources | about 20m CPU and 64Mi memory requested |
+| e2e wall time | about 20 to 30 min per backend |
+
+## Open, to settle in e2e
+
+- Anything relevant that changed between 1.30.4 and 1.30.8: the DLQ job workflow, DescribeDLQJob, CancelDLQJob, RefreshWorkflowTasks, DescribeCluster and DeepHealthCheck.
+- Whether DeepHealthCheck trips in the latency scenario.
+- Job duration and transactions per 500-row job, at normal and slowed database speed, on both backends.
+- Whether a refreshed run's leftover rows are benign for every transfer and timer type the harness can produce.
+- The exported name of `dlq_writes` under each metrics reporter.
