@@ -15,6 +15,10 @@ import (
 
 var categories = map[lane.Category]string{lane.Transfer: "transfer", lane.Timer: "timer", lane.Visibility: "visibility"}
 
+// notFoundAnswers are the methods whose NotFound is an answer: no job yet, a
+// deleted namespace, a run that is gone.
+var notFoundAnswers = []string{"DescribeDLQJob", "GetNamespace", "RefreshWorkflowTasks"}
+
 type outcome struct {
 	action lane.ActionKind
 	result lane.Result
@@ -99,6 +103,9 @@ func (t *Telemetry) AdminCall(method string, code codes.Code) {
 	}
 	if code > codes.Unauthenticated {
 		code = codes.Unknown
+	}
+	if code == codes.NotFound && slices.Contains(notFoundAnswers, method) {
+		code = codes.OK
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
