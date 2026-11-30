@@ -10,10 +10,10 @@ import (
 )
 
 const (
-	poll         = 5 * time.Second
-	jobDeadline  = 5 * time.Minute
-	pause        = 5 * time.Minute
-	cancelReason = "temporal-dlq-redriver deadline"
+	guardEvery      = 30 * time.Second
+	pause           = 5 * time.Minute
+	deadlineReason  = "temporal-dlq-redriver deadline"
+	unhealthyReason = "temporal-dlq-redriver history unhealthy"
 )
 
 type outcome struct {
@@ -46,8 +46,11 @@ func (l *Lane) merge(ctx context.Context, in Input, a Action) Result {
 	case o.counts:
 		q.Failures, q.FailedMax = q.Failures+1, a.Max
 	}
-	if o.pause || (a.Cleanup && o.result != "") {
+	if o.pause {
 		q.NotBefore = now.Add(pause)
+	}
+	if a.Cleanup && o.result != "" {
+		q.NotBefore = later(q.NotBefore, now.Add(l.o.Config.CleanupPause))
 	}
 	return o.result
 }
@@ -77,12 +80,12 @@ func (l *Lane) wait(ctx context.Context, token []byte, queue string, maxID int64
 	guarded := called
 	var deadline time.Time
 	for {
-		l.o.Clock.Sleep(ctx, poll)
+		l.o.Clock.Sleep(ctx, l.o.Config.Poll)
 		if ctx.Err() != nil {
 			return outcome{}
 		}
 		now := l.now()
-		if now.Sub(guarded) >= l.o.Config.Tick {
+		if now.Sub(guarded) >= guardEvery {
 			guarded = now
 			l.readGuards(ctx)
 			if !l.guards.History.OK {
@@ -95,12 +98,12 @@ func (l *Lane) wait(ctx context.Context, token []byte, queue string, maxID int64
 		job, err := l.w.DescribeDLQJob(ctx, token)
 		l.deny(err)
 		switch {
-		case err != nil && deadline.IsZero() && now.Sub(called) >= jobDeadline:
+		case err != nil && deadline.IsZero() && now.Sub(called) >= l.o.Config.JobDeadline:
 			return outcome{result: ResultFailed, counts: true, pause: true}
 		case err != nil:
 			continue
 		case deadline.IsZero():
-			deadline = later(job.StartTime, now).Add(jobDeadline)
+			deadline = later(job.StartTime, now).Add(l.o.Config.JobDeadline)
 		}
 		if job.State != JobRunning {
 			return ended(job.State)
@@ -124,11 +127,15 @@ func ended(s JobState) outcome {
 
 // cancel counts a failure unless the cancel was for a bad G1 reading: then
 // history's health stopped the job, not the queue.
-func (l *Lane) cancel(ctx context.Context, token []byte, queue string, maxID int64, counts bool) outcome {
-	cancelled, err := l.w.CancelDLQJob(ctx, token, cancelReason)
+func (l *Lane) cancel(ctx context.Context, token []byte, queue string, maxID int64, atDeadline bool) outcome {
+	reason := unhealthyReason
+	if atDeadline {
+		reason = deadlineReason
+	}
+	cancelled, err := l.w.CancelDLQJob(ctx, token, reason)
 	l.deny(err)
 	if cancelled {
-		return outcome{result: ResultCancelled, counts: counts}
+		return outcome{result: ResultCancelled, counts: atDeadline}
 	}
 	job, err := l.w.DescribeDLQJob(ctx, token)
 	l.deny(err)

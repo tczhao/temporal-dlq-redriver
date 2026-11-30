@@ -2,16 +2,23 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
+	"path"
 	"syscall"
 	"time"
 
 	"github.com/tczhao/temporal-dlq-redriver/internal/admin"
 	"github.com/tczhao/temporal-dlq-redriver/internal/lane"
 	"github.com/tczhao/temporal-dlq-redriver/internal/telemetry"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/status"
 )
 
 // version is set at release with -ldflags "-X main.version=vX.Y.Z".
@@ -37,21 +44,186 @@ func main() {
 }
 
 func cli(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	return nil
+	if len(args) == 0 {
+		return errors.New("want a command: run, plan or drain")
+	}
+	command := args[0]
+	switch command {
+	case "drain":
+		return errors.New("drain: not implemented yet")
+	case "run", "plan":
+	default:
+		return fmt.Errorf("unknown command %q, want run, plan or drain", command)
+	}
+	c, err := parse(command, args[1:], stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	mode := c.mode
+	if command == "plan" {
+		mode = "dry-run"
+	}
+	tel := telemetry.New(telemetry.NewLogger(stdout), mode, version)
+	cc, err := admin.Dial(c.admin, grpc.WithChainUnaryInterceptor(count(tel)))
+	if err != nil {
+		return err
+	}
+	defer cc.Close()
+	r := admin.NewReader(cc)
+	if command == "plan" {
+		return plan(ctx, r, c, tel, wall{})
+	}
+	var w lane.Writer
+	if c.mode == "auto" {
+		w = admin.NewWriter(cc, c.batchSize)
+	}
+	return run(ctx, r, w, c, tel, wall{})
+}
+
+func count(tel *telemetry.Telemetry) grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		err := invoker(ctx, method, req, reply, cc, opts...)
+		tel.AdminCall(path.Base(method), status.Code(err))
+		return err
+	}
 }
 
 // parse registers every flag for both commands, so plan can run with the
 // lane's own arguments; plan never writes whatever --mode says.
 func parse(command string, args []string, stderr io.Writer) (config, error) {
-	return config{}, nil
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var c config
+	define(fs, &c)
+	if err := fs.Parse(args); err != nil {
+		return config{}, err
+	}
+	if err := validate(c); err != nil {
+		return config{}, err
+	}
+	return c, nil
+}
+
+func define(fs *flag.FlagSet, c *config) {
+	fs.StringVar(&c.admin.Address, "address", "", "host:port of a frontend that serves AdminService")
+	fs.StringVar(&c.admin.TLSCA, "tls-ca", "", "CA bundle that verifies the server; the system roots when unset")
+	fs.StringVar(&c.admin.TLSCert, "tls-cert", "", "client certificate for mTLS")
+	fs.StringVar(&c.admin.TLSKey, "tls-key", "", "client key for mTLS")
+	fs.StringVar(&c.admin.TLSServerName, "tls-server-name", "", "the name to verify, when it differs from the address")
+	fs.StringVar(&c.admin.TokenFile, "token-file", "", "a bearer token, sent as authorization: Bearer <token>")
+	fs.BoolVar(&c.admin.Insecure, "insecure", false, "plaintext; the only way to turn TLS off")
+	fs.StringVar(&c.mode, "mode", "dry-run", "dry-run or auto; plan never writes")
+	fs.DurationVar(&c.lane.Tick, "tick", 30*time.Second, "one cadence for everything")
+	fs.DurationVar(&c.lane.Cutoff, "cutoff", 6*time.Hour, "age past which a non-exempt row goes to a person")
+	fs.DurationVar(&c.lane.Quiet, "quiet", 10*time.Minute, "no new park in the queue for this long; also the guard stability window")
+	fs.IntVar(&c.lane.JobRows, "job-rows", 500, "rows per merge job")
+	fs.IntVar(&c.batchSize, "batch-size", 25, "server BatchSize per job")
+	fs.DurationVar(&c.lane.JobDeadline, "job-deadline", 5*time.Minute, "from the later of the job's start and our first successful Describe to CancelDLQJob")
+	fs.IntVar(&c.lane.CleanupRows, "cleanup-rows", 100, "most DELETE_HISTORY_EVENT rows per job")
+	fs.DurationVar(&c.lane.CleanupPause, "cleanup-pause", 5*time.Minute, "NotBefore after a job holding such rows, whatever its outcome")
+	fs.DurationVar(&c.lane.RepeatWindow, "repeat-window", 24*time.Hour, "how long after our action a park counts as a repeat")
+	fs.DurationVar(&c.lane.SlowRead, "slow-read", time.Second, "a Reader call slower than this holds lane actions for the quiet window")
+	fs.DurationVar(&c.lane.Poll, "poll", 5*time.Second, "DescribeDLQJob interval while a job runs")
+	fs.StringVar(&c.metricsAddr, "metrics-addr", ":9090", "where /metrics listens")
+	fs.BoolVar(&c.allowUntested, "allow-untested-version", false, "allow writes on a server version outside the tested range")
+}
+
+func validate(c config) error {
+	checks := []struct {
+		flag string
+		ok   bool
+		want string
+	}{
+		{"address", c.admin.Address != "", "is required"},
+		{"mode", c.mode == "dry-run" || c.mode == "auto", "must be dry-run or auto"},
+		{"job-rows", c.lane.JobRows >= 1, "must be at least 1"},
+		{"cleanup-rows", c.lane.CleanupRows >= 1, "must be at least 1"},
+		{"batch-size", c.batchSize >= 1 && c.batchSize <= 1000, "must be 1 to 1000, the server's limit"},
+		{"tick", c.lane.Tick > 0, "must be above 0"},
+		{"cutoff", c.lane.Cutoff > 0, "must be above 0"},
+		{"quiet", c.lane.Quiet > 0, "must be above 0"},
+		{"job-deadline", c.lane.JobDeadline > 0, "must be above 0"},
+		{"cleanup-pause", c.lane.CleanupPause > 0, "must be above 0"},
+		{"repeat-window", c.lane.RepeatWindow > 0, "must be above 0"},
+		{"slow-read", c.lane.SlowRead > 0, "must be above 0"},
+		{"poll", c.lane.Poll > 0, "must be above 0"},
+	}
+	for _, check := range checks {
+		if !check.ok {
+			return fmt.Errorf("--%s %s", check.flag, check.want)
+		}
+	}
+	return nil
 }
 
 func plan(ctx context.Context, r lane.Reader, c config, tel *telemetry.Telemetry, clock lane.Clock) error {
+	l, err := newLane(ctx, r, nil, c, clock)
+	if err != nil {
+		return err
+	}
+	report := l.Tick(ctx)
+	if report.ProbedAt.IsZero() {
+		return errors.New("plan: ListQueues failed")
+	}
+	tel.Summarize(report)
+	tel.Publish(report)
 	return nil
 }
 
 func run(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telemetry.Telemetry, clock lane.Clock) error {
+	l, err := newLane(ctx, r, w, c, clock)
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", c.metricsAddr)
+	if err != nil {
+		return err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", tel)
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+	loop(ctx, clock, c.lane.Tick, func(ctx context.Context) { tel.Publish(l.Tick(ctx)) })
 	return nil
 }
 
-func loop(ctx context.Context, clock lane.Clock, every time.Duration, tick func(context.Context)) {}
+// newLane reads DescribeCluster first: the cluster name decides which queues
+// are in scope.
+func newLane(ctx context.Context, r lane.Reader, w lane.Writer, c config, clock lane.Clock) (*lane.Lane, error) {
+	cluster, err := r.DescribeCluster(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return lane.New(r, w, lane.Options{
+		Cluster:       cluster.Name,
+		ServerVersion: cluster.ServerVersion,
+		AllowUntested: c.allowUntested,
+		Config:        c.lane,
+		Clock:         clock,
+	}), nil
+}
+
+func loop(ctx context.Context, clock lane.Clock, every time.Duration, tick func(context.Context)) {
+	for ctx.Err() == nil {
+		started := clock.Now()
+		tick(ctx)
+		clock.Sleep(ctx, started.Add(every).Sub(clock.Now()))
+	}
+}
+
+type wall struct{}
+
+func (wall) Now() time.Time { return time.Now() }
+
+func (wall) Sleep(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}

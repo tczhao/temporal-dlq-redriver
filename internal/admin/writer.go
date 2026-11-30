@@ -12,16 +12,15 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const batchSize = 25
-
 var _ lane.Writer = (*Writer)(nil)
 
 type Writer struct {
-	client adminservice.AdminServiceClient
+	client    adminservice.AdminServiceClient
+	batchSize int32
 }
 
 func NewWriter(cc grpc.ClientConnInterface, batchSize int) *Writer {
-	return &Writer{client: adminservice.NewAdminServiceClient(cc)}
+	return &Writer{client: adminservice.NewAdminServiceClient(cc), batchSize: int32(batchSize)}
 }
 
 // JobToken names the latest job on a queue: the server's workflow ID for it
@@ -34,7 +33,7 @@ func (w *Writer) MergeDLQTasks(ctx context.Context, category lane.Category, clus
 	resp, err := w.client.MergeDLQTasks(ctx, &adminservice.MergeDLQTasksRequest{
 		DlqKey:                   dlqKey(category, cluster),
 		InclusiveMaxTaskMetadata: &commonspb.HistoryDLQTaskMetadata{MessageId: maxID},
-		BatchSize:                batchSize,
+		BatchSize:                w.batchSize,
 	})
 	if err != nil {
 		return nil, err

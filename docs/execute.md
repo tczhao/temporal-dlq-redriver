@@ -146,16 +146,16 @@ No request queue, no exec into a pod, no range refresh.
 
 ## Dry-run output
 
-One JSON line per planned action, escalation and hold, logged when the plan changes and at least every 10 min. Message IDs are allowed in logs; namespace, workflow and run IDs never ([inspect.md](inspect.md#i4-message-ids-may-appear-in-logs)).
+One JSON line per planned action, escalation and hold, logged once each time it changes. Message IDs are allowed in logs; namespace, workflow and run IDs never ([inspect.md](inspect.md#i4-message-ids-may-appear-in-logs)).
 
 ```
 {"msg":"plan","mode":"dry-run","action":"merge","task_category":"transfer","min_id":1201,"max_id":1700,"rows":500}
-{"msg":"plan","mode":"dry-run","action":"refresh","task_category":"timer","message_id":1350,"reason":"repeat"}
+{"msg":"plan","mode":"dry-run","action":"refresh","task_category":"timer"}
 {"msg":"escalation","task_category":"transfer","reason":"old","rows":12,"front_id":980,"age":"7h12m"}
 {"msg":"hold","task_category":"transfer","reason":"quiet"}
 ```
 
-`temporal-dlq-redriver plan` prints the same as a table.
+`temporal-dlq-redriver plan` runs one read-only tick and prints JSON lines: one summary line per queue (name, category, in scope, rows, oldest age where a front was read), then the same escalation, hold and action lines. A fresh process holds every queue for the quiet window, so the summary and the holds are what a one-shot run shows.
 
 ## Decisions
 

@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
 const (
-	pageSize   = 100
-	rangePages = 5
-	slowRead   = time.Second
+	pageSize    = 100
+	testedMinor = "1.30"
 )
 
 type Clock interface {
@@ -84,8 +84,9 @@ func (l *Lane) Tick(ctx context.Context) Report {
 	maps.DeleteFunc(l.repeat, func(_ RunKey, e RepeatEntry) bool { return now.Sub(e.At) >= l.o.Config.RepeatWindow })
 	listed, ok := l.list(ctx)
 	if !ok {
-		return Report{}
+		return Report{ServerVersion: l.version}
 	}
+	probed := l.now()
 	l.reconcile(listed)
 	for i := range l.queues {
 		l.reread(ctx, &l.queues[i])
@@ -102,7 +103,8 @@ func (l *Lane) Tick(ctx context.Context) Report {
 		l.readRange(ctx, l.queue(plan.Action.Category))
 		plan = Decide(l.input())
 	}
-	return Report{Plan: plan, Result: l.act(ctx, l.input(), plan.Action)}
+	result := l.act(ctx, l.input(), plan.Action)
+	return Report{Plan: plan, Result: result, ProbedAt: probed, Queues: l.queues, ServerVersion: l.version}
 }
 
 func (l *Lane) now() time.Time {
@@ -122,7 +124,7 @@ func (l *Lane) input() Input {
 }
 
 func supported(serverVersion string) bool {
-	return true
+	return strings.HasPrefix(serverVersion, testedMinor+".")
 }
 
 func (l *Lane) queue(c Category) *Queue {
@@ -222,14 +224,14 @@ func (l *Lane) readFront(ctx context.Context, q *Queue) {
 func (l *Lane) readRange(ctx context.Context, q *Queue) {
 	var rows []Row
 	var token []byte
-	for range rangePages {
+	for len(rows) < l.o.Config.JobRows {
 		page, next, ok := l.page(ctx, q, pageSize, token)
 		if !ok {
 			failed(q, true)
 			return
 		}
 		rows = append(rows, page...)
-		if len(next) == 0 || len(rows) >= l.o.Config.JobRows {
+		if len(next) == 0 || len(page) == 0 {
 			break
 		}
 		token = next
@@ -282,7 +284,7 @@ func (l *Lane) lookup(ctx context.Context, r *Row) bool {
 }
 
 func (l *Lane) observe(start time.Time, err error) {
-	if now := l.now(); err != nil || now.Sub(start) > slowRead {
+	if now := l.now(); err != nil || now.Sub(start) > l.o.Config.SlowRead {
 		l.guards.LastSlowRead = now
 	}
 }
@@ -302,6 +304,9 @@ func (l *Lane) readGuards(ctx context.Context) {
 	start = l.now()
 	c, err := l.r.DescribeCluster(ctx)
 	l.observe(start, err)
+	if err == nil {
+		l.version = c.ServerVersion
+	}
 	l.guards.Matching = reading(l.guards.Matching, err == nil && c.MatchingMembers > 0, l.now())
 	l.guards.Worker = reading(l.guards.Worker, err == nil && c.WorkerMembers > 0, l.now())
 }

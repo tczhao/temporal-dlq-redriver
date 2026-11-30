@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -224,7 +225,23 @@ func TestDrainIsNotImplementedYet(t *testing.T) {
 	}
 }
 
-// flow.md:18: `plan` is "one read-only pass, printed"; flow.md:20: "`plan` has no history, so holds that need one (quiet window, guard stability) show as holds"; flow.md:126, I3: `plan` gets no `Writer`.
+var timeField = regexp.MustCompile(`^\{"time":"[^"]+",`)
+
+// untimed splits output into lines and drops the time field each must carry
+// first, so the rest can be compared exactly.
+func untimed(t *testing.T, out string) []string {
+	t.Helper()
+	ls := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	for i, l := range ls {
+		if !timeField.MatchString(l) {
+			t.Errorf("no time field first in %s", l)
+		}
+		ls[i] = timeField.ReplaceAllString(l, "{")
+	}
+	return ls
+}
+
+// flow.md:18: `plan` is "one read-only pass, printed"; flow.md:20: "`plan` has no history, so holds that need one (quiet window, guard stability) show as holds"; flow.md:126, I3: `plan` gets no `Writer`. The owner added a per-queue summary first, so a held plan still says what is there.
 func TestPlanPrintsThePlanAndNeverWrites(t *testing.T) {
 	f := &fake{
 		queues: []lane.Queue{
@@ -241,16 +258,19 @@ func TestPlanPrintsThePlanAndNeverWrites(t *testing.T) {
 	if err := plan(t.Context(), f, defaults, telemetry.New(telemetry.NewLogger(&out), "dry-run", "test"), fixed(now)); err != nil {
 		t.Fatal(err)
 	}
-	want := strings.Join([]string{
+	want := []string{
+		`{"level":"INFO","msg":"queue","queue":"1_active_active_B8jqXXpO","task_category":"transfer","in_scope":true,"rows":10,"age":"1h0m0s"}`,
+		`{"level":"INFO","msg":"queue","queue":"2_active_active_B8jqXXpO","task_category":"timer","in_scope":true,"rows":5,"age":"7h0m0s"}`,
+		`{"level":"INFO","msg":"queue","queue":"7_active_active_B8jqXXpO","task_category":"other","in_scope":false,"rows":2}`,
 		`{"level":"WARN","msg":"escalation","task_category":"timer","reason":"old","rows":5,"front_id":1,"age":"7h0m0s"}`,
 		`{"level":"WARN","msg":"escalation","task_category":"other","reason":"odd","rows":2}`,
 		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"quiet"}`,
 		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"history"}`,
 		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"matching"}`,
 		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"worker"}`,
-	}, "\n") + "\n"
-	if out.String() != want {
-		t.Errorf("plan printed\n%s\nwant\n%s", out.String(), want)
+	}
+	if got := untimed(t, out.String()); !slices.Equal(got, want) {
+		t.Errorf("plan printed\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	if len(f.writes) != 0 {
 		t.Errorf("writes = %v, want none", f.writes)

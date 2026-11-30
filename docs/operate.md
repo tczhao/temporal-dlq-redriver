@@ -39,6 +39,7 @@ The lane dials one frontend, TLS-verified unless `--insecure`, with an optional 
 | `--slow-read` | `1s` | A `Reader` call slower than this holds lane actions for the quiet window |
 | `--poll` | `5s` | DescribeDLQJob interval while a job runs |
 | `--allow-untested-version` | off | Allow writes on a server version outside the tested range |
+| `--metrics-addr` | `:9090` | Where `/metrics` is served |
 
 **Constants, not flags:** two failed or cancelled jobs in a row for `merge-failed`; three read failures in a row at one min for `odd`; a guard with no reading for 2 ticks is unknown; guards every 30 s during a job wait; `NotBefore` of 5 min after a foreign job; drain's plan reads at most 10 pages of 100.
 
@@ -96,7 +97,7 @@ The exported name of `dlq_writes` is `dlq_writes` or `dlq_writes_total` dependin
 
 ### What the lane emits
 
-Prometheus `/metrics` on port 9090.
+Prometheus `/metrics` on port 9090 (`--metrics-addr`, default `:9090`).
 
 | Metric | Type | Labels |
 |---|---|---|
@@ -113,7 +114,7 @@ Prometheus `/metrics` on port 9090.
 
 ### Logs
 
-JSON to stdout. The logger keeps an allowlist of fields (level, msg, task_category, task_type, min_id, max_id, front_id, message_id, rows, age, method, code, action, result, reason, mode) and drops anything else. Server errors are logged as method and code only. Volume: a few KB a day in auto; in dry-run the plan repeats every 10 min, about 150 to 300 KB a day.
+JSON to stdout. The logger keeps an allowlist of fields (time, level, msg, queue, in_scope, task_category, task_type, min_id, max_id, front_id, message_id, rows, age, method, code, action, result, reason, mode) and drops anything else. Server errors are logged as method and code only. Volume: one line per change, a few KB a day.
 
 ## Example alerts
 
@@ -303,7 +304,7 @@ Chart: `helm template` renders one replica, Recreate, `automountServiceAccountTo
 | Item | Estimate |
 |---|---|
 | Series per cluster | about 30 lane series plus up to tens of admin-error series and about 45 Go runtime and process series |
-| Log volume | a few KB a day in auto; about 150 to 300 KB a day in dry-run |
+| Log volume | one line per change, a few KB a day |
 | Resources | about 20m CPU and 64Mi memory requested |
 | e2e wall time | about 20 to 30 min per backend |
 

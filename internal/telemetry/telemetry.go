@@ -1,27 +1,209 @@
 package telemetry
 
 import (
+	"context"
+	"fmt"
 	"log/slog"
-	"net/http"
+	"slices"
+	"sync"
+	"time"
 
 	"github.com/tczhao/temporal-dlq-redriver/internal/lane"
 	"google.golang.org/grpc/codes"
 )
 
-type Telemetry struct{}
+var categories = map[lane.Category]string{lane.Transfer: "transfer", lane.Timer: "timer", lane.Visibility: "visibility"}
+
+type outcome struct {
+	action lane.ActionKind
+	result lane.Result
+}
+
+type failure struct {
+	method string
+	code   codes.Code
+}
+
+type Telemetry struct {
+	log     *slog.Logger
+	mode    string
+	version string
+
+	mu            sync.Mutex
+	serverVersion string
+	probedAt      time.Time
+	rows          map[string]int64
+	ages          map[string]float64
+	escalated     map[lane.EscalationReason]int64
+	held          map[lane.HoldReason]bool
+	actions       map[outcome]int
+	failures      map[failure]int
+	lastCode      map[string]codes.Code
+	logged        map[string]bool
+}
 
 // New takes the configured mode, which info{mode} reports even while the
 // version gate forces dry-run.
 func New(log *slog.Logger, mode, version string) *Telemetry {
-	return &Telemetry{}
+	return &Telemetry{
+		log:      log,
+		mode:     mode,
+		version:  version,
+		actions:  map[outcome]int{},
+		failures: map[failure]int{},
+		lastCode: map[string]codes.Code{},
+	}
 }
 
 // Publish keeps the last values when the report's probe failed, so a
 // frontend outage does not read as an empty DLQ.
-func (t *Telemetry) Publish(r lane.Report) {}
+func (t *Telemetry) Publish(r lane.Report) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.serverVersion = r.ServerVersion
+	if r.ProbedAt.IsZero() {
+		return
+	}
+	t.probedAt = r.ProbedAt
+	t.rows, t.ages = sizes(r)
+	t.escalated, t.held = map[lane.EscalationReason]int64{}, map[lane.HoldReason]bool{}
+	for _, e := range r.Plan.Escalations {
+		t.escalated[e.Reason] += e.Rows
+	}
+	for _, h := range r.Plan.Holds {
+		t.held[h.Reason] = true
+	}
+	if r.Result != "" {
+		t.actions[outcome{r.Plan.Action.Kind, r.Result}]++
+	}
+	t.logChanges(r)
+}
+
+func sizes(r lane.Report) (map[string]int64, map[string]float64) {
+	rows, ages := map[string]int64{}, map[string]float64{}
+	for _, q := range r.Queues {
+		rows[category(q)] += q.Count
+		if q.InScope && q.Front != nil {
+			ages[category(q)] = age(r.ProbedAt, *q.Front).Seconds()
+		}
+	}
+	return rows, ages
+}
 
 // AdminCall takes every admin call's code, OK included, so an error is logged
 // once per change rather than once per call.
-func (t *Telemetry) AdminCall(method string, code codes.Code) {}
+func (t *Telemetry) AdminCall(method string, code codes.Code) {
+	if !slices.Contains(methods, method) {
+		return
+	}
+	if code > codes.Unauthenticated {
+		code = codes.Unknown
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if code == codes.OK {
+		delete(t.lastCode, method)
+		return
+	}
+	t.failures[failure{method, code}]++
+	if t.lastCode[method] == code {
+		return
+	}
+	t.lastCode[method] = code
+	t.log.Warn("admin error", "method", method, "code", code.String())
+}
 
-func (t *Telemetry) ServeHTTP(w http.ResponseWriter, _ *http.Request) {}
+// Summarize logs one line per queue, so a one-shot plan says something while
+// every queue is held for the quiet window.
+func (t *Telemetry) Summarize(r lane.Report) {
+	for _, q := range r.Queues {
+		attrs := []any{"queue", q.Name, "task_category", category(q), "in_scope", q.InScope, "rows", q.Count}
+		if q.Front != nil {
+			attrs = append(attrs, "age", duration(age(r.ProbedAt, *q.Front)))
+		}
+		t.log.Info("queue", attrs...)
+	}
+}
+
+// line keeps age out of attrs: an escalation's front ages every tick, and
+// that alone is not a change.
+type line struct {
+	level slog.Level
+	msg   string
+	attrs []any
+	age   string
+}
+
+func (l line) key() string {
+	return fmt.Sprint(l.msg, l.attrs)
+}
+
+func (t *Telemetry) logChanges(r lane.Report) {
+	logged := map[string]bool{}
+	for _, l := range t.lines(r) {
+		k := l.key()
+		logged[k] = true
+		if t.logged[k] {
+			continue
+		}
+		attrs := l.attrs
+		if l.age != "" {
+			attrs = append(attrs, "age", l.age)
+		}
+		t.log.Log(context.Background(), l.level, l.msg, attrs...)
+	}
+	t.logged = logged
+}
+
+func (t *Telemetry) lines(r lane.Report) []line {
+	queues := map[string]lane.Queue{}
+	for _, q := range r.Queues {
+		queues[q.Name] = q
+	}
+	var ls []line
+	if a := r.Plan.Action; a.Kind == lane.Merge || a.Kind == lane.Refresh {
+		ls = append(ls, t.actionLine(a, r.Result))
+	}
+	for _, e := range r.Plan.Escalations {
+		ls = append(ls, escalationLine(e, queues[e.Queue], r.ProbedAt))
+	}
+	for _, h := range r.Plan.Holds {
+		ls = append(ls, line{level: slog.LevelInfo, msg: "hold", attrs: []any{"task_category", category(queues[h.Queue]), "reason", string(h.Reason)}})
+	}
+	return ls
+}
+
+func (t *Telemetry) actionLine(a lane.Action, result lane.Result) line {
+	l := line{level: slog.LevelInfo, msg: "plan", attrs: []any{"mode", t.mode, "action", string(a.Kind), "task_category", categories[a.Category]}}
+	if a.Kind == lane.Merge {
+		l.attrs = append(l.attrs, "min_id", a.Min, "max_id", a.Max, "rows", a.Rows)
+	}
+	if result != "" {
+		l.msg, l.attrs = "action", append(l.attrs, "result", string(result))
+	}
+	return l
+}
+
+func escalationLine(e lane.Escalation, q lane.Queue, at time.Time) line {
+	l := line{level: slog.LevelWarn, msg: "escalation", attrs: []any{"task_category", category(q), "reason", string(e.Reason), "rows", e.Rows}}
+	if q.Front != nil {
+		l.attrs = append(l.attrs, "front_id", q.Front.ID)
+		l.age = duration(age(at, *q.Front))
+	}
+	return l
+}
+
+func category(q lane.Queue) string {
+	if !q.InScope {
+		return "other"
+	}
+	return categories[q.Category]
+}
+
+func age(at time.Time, front lane.Row) time.Duration {
+	return max(0, at.Sub(front.VisibilityTime))
+}
+
+func duration(d time.Duration) string {
+	return d.Round(time.Second).String()
+}

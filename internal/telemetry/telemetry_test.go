@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -50,12 +51,24 @@ func scrape(t *testing.T, tel *telemetry.Telemetry) string {
 	return rec.Body.String()
 }
 
-func lines(b *bytes.Buffer) []string {
+var timeField = regexp.MustCompile(`^\{"time":"[^"]+",`)
+
+// lines drops the time field each line must carry first, so the rest can be
+// compared exactly.
+func lines(t *testing.T, b *bytes.Buffer) []string {
+	t.Helper()
 	defer b.Reset()
 	if b.Len() == 0 {
 		return nil
 	}
-	return strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+	ls := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+	for i, l := range ls {
+		if !timeField.MatchString(l) {
+			t.Errorf("no time field first in %s", l)
+		}
+		ls[i] = timeField.ReplaceAllString(l, "{")
+	}
+	return ls
 }
 
 // operate.md:101-112: the eight metrics, their types and closed label sets, and "`info{mode}` is the configured mode, even while the version gate forces dry-run"; operate.md:108: admin errors by "the nine allowlisted" methods and gRPC codes; operate.md:294, test 3: "A cleared escalation or hold drops its gauge to 0 rather than going stale".
@@ -193,12 +206,13 @@ func TestNoIDReachesMetricsOrLogs(t *testing.T) {
 	}
 }
 
-// operate.md:116: "The logger keeps an allowlist of fields (level, msg, task_category, task_type, min_id, max_id, front_id, message_id, rows, age, method, code, action, result, reason, mode) and drops anything else"; operate.md:293, test 2.
+// operate.md:116: "The logger keeps an allowlist of fields (level, msg, task_category, task_type, min_id, max_id, front_id, message_id, rows, age, method, code, action, result, reason, mode) and drops anything else"; operate.md:293, test 2. The owner added time to the allowlist.
 func TestTheLoggerDropsFieldsOutsideTheAllowlist(t *testing.T) {
 	var out bytes.Buffer
 	telemetry.NewLogger(&out).With("run_id", run.RunID).Info("plan", "task_category", "transfer", "workflow_id", run.WorkflowID, "rows", 3)
-	if want := `{"level":"INFO","msg":"plan","task_category":"transfer","rows":3}` + "\n"; out.String() != want {
-		t.Errorf("logged %s, want %s", out.String(), want)
+	want := []string{`{"level":"INFO","msg":"plan","task_category":"transfer","rows":3}`}
+	if got := lines(t, &out); !slices.Equal(got, want) {
+		t.Errorf("logged %s, want %s", got, want)
 	}
 }
 
@@ -238,7 +252,7 @@ func TestLinesAreLoggedOncePerChange(t *testing.T) {
 	}
 	for _, s := range steps {
 		tel.Publish(s.report)
-		if got := lines(&out); !slices.Equal(got, s.want) {
+		if got := lines(t, &out); !slices.Equal(got, s.want) {
 			t.Errorf("%s: logged\n%s\nwant\n%s", s.name, strings.Join(got, "\n"), strings.Join(s.want, "\n"))
 		}
 	}
@@ -247,7 +261,7 @@ func TestLinesAreLoggedOncePerChange(t *testing.T) {
 		tel.AdminCall("GetDLQTasks", code)
 	}
 	want := `{"level":"WARN","msg":"admin error","method":"GetDLQTasks","code":"Unavailable"}`
-	if got := lines(&out); !slices.Equal(got, []string{want, want}) {
+	if got := lines(t, &out); !slices.Equal(got, []string{want, want}) {
 		t.Errorf("Unavailable, Unavailable, OK, Unavailable: logged\n%s\nwant the error once, then again after the OK", strings.Join(got, "\n"))
 	}
 }
