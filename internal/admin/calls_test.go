@@ -265,6 +265,36 @@ func TestJobTokenNamesTheQueuesLatestJob(t *testing.T) {
 	}
 }
 
+// execute.md Ownership: "Before every MergeDLQTasks, `DescribeDLQJob` with a token the lane builds ... That describes the queue's latest job."
+func TestDescribeLatestJobDescribesTheQueuesLatestJob(t *testing.T) {
+	const queue = "1_active_active_AbCdEfGh"
+	started := time.Date(2026, 11, 30, 11, 58, 0, 0, time.UTC)
+	f := &fake{replies: map[string]proto.Message{
+		adminservice.AdminService_DescribeDLQJob_FullMethodName: &adminservice.DescribeDLQJobResponse{
+			OperationState: enumsspb.DLQ_OPERATION_STATE_RUNNING,
+			StartTime:      timestamppb.New(started),
+		},
+	}}
+	job, err := admin.NewWriter(start(t, f)).DescribeLatestJob(t.Context(), queue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.State != lane.JobRunning || !job.StartTime.Equal(started) {
+		t.Errorf("job = %+v, want running, started %v", job, started)
+	}
+	calls := f.seen()
+	if len(calls) != 1 || calls[0].method != adminservice.AdminService_DescribeDLQJob_FullMethodName {
+		t.Fatalf("calls = %+v, want one DescribeDLQJob", calls)
+	}
+	want, err := admin.JobToken(queue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := calls[0].req.(*adminservice.DescribeDLQJobRequest).GetJobToken(); !bytes.Equal(got, want) {
+		t.Errorf("job token = %q, want the queue's JobToken", got)
+	}
+}
+
 func TestListQueuesDerivesMin(t *testing.T) {
 	f := &fake{replies: map[string]proto.Message{
 		adminservice.AdminService_ListQueues_FullMethodName: &adminservice.ListQueuesResponse{
@@ -339,22 +369,22 @@ func TestDescribeClusterCountsRingMembers(t *testing.T) {
 	cases := []struct {
 		name  string
 		rings []*clusterspb.RingInfo
-		want  admin.Cluster
+		want  lane.Cluster
 	}{
 		{
 			name:  "every ring",
 			rings: []*clusterspb.RingInfo{ring("frontend", 2), ring("history", 3), ring("matching", 2), ring("worker", 1)},
-			want:  admin.Cluster{Name: "active", ServerVersion: "1.30.8", MatchingMembers: 2, WorkerMembers: 1},
+			want:  lane.Cluster{Name: "active", ServerVersion: "1.30.8", MatchingMembers: 2, WorkerMembers: 1},
 		},
 		{
 			name:  "no worker ring",
 			rings: []*clusterspb.RingInfo{ring("frontend", 2), ring("history", 3), ring("matching", 2)},
-			want:  admin.Cluster{Name: "active", ServerVersion: "1.30.8", MatchingMembers: 2, WorkerMembers: 0},
+			want:  lane.Cluster{Name: "active", ServerVersion: "1.30.8", MatchingMembers: 2, WorkerMembers: 0},
 		},
 		{
 			name:  "empty matching ring",
 			rings: []*clusterspb.RingInfo{ring("matching", 0), ring("worker", 1)},
-			want:  admin.Cluster{Name: "active", ServerVersion: "1.30.8", MatchingMembers: 0, WorkerMembers: 1},
+			want:  lane.Cluster{Name: "active", ServerVersion: "1.30.8", MatchingMembers: 0, WorkerMembers: 1},
 		},
 	}
 	for _, c := range cases {
@@ -379,10 +409,10 @@ func TestDescribeClusterCountsRingMembers(t *testing.T) {
 
 func TestDescribeDLQJobGivesStateAndStart(t *testing.T) {
 	started := time.Date(2026, 11, 30, 11, 58, 0, 0, time.UTC)
-	cases := map[enumsspb.DLQOperationState]admin.JobState{
-		enumsspb.DLQ_OPERATION_STATE_RUNNING:   admin.JobRunning,
-		enumsspb.DLQ_OPERATION_STATE_COMPLETED: admin.JobCompleted,
-		enumsspb.DLQ_OPERATION_STATE_FAILED:    admin.JobFailed,
+	cases := map[enumsspb.DLQOperationState]lane.JobState{
+		enumsspb.DLQ_OPERATION_STATE_RUNNING:   lane.JobRunning,
+		enumsspb.DLQ_OPERATION_STATE_COMPLETED: lane.JobCompleted,
+		enumsspb.DLQ_OPERATION_STATE_FAILED:    lane.JobFailed,
 	}
 	for state, want := range cases {
 		t.Run(state.String(), func(t *testing.T) {

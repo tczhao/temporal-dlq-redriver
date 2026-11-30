@@ -21,12 +21,7 @@ import (
 // no proto package exports.
 const historyDLQ = 2
 
-type Cluster struct {
-	Name            string
-	ServerVersion   string
-	MatchingMembers int
-	WorkerMembers   int
-}
+var _ lane.Reader = (*Reader)(nil)
 
 type Reader struct {
 	client adminservice.AdminServiceClient
@@ -130,12 +125,12 @@ func (r *Reader) DeepHealthCheck(ctx context.Context) (bool, error) {
 	return resp.GetState() == enumsspb.HEALTH_STATE_SERVING, nil
 }
 
-func (r *Reader) DescribeCluster(ctx context.Context) (Cluster, error) {
+func (r *Reader) DescribeCluster(ctx context.Context) (lane.Cluster, error) {
 	resp, err := r.client.DescribeCluster(ctx, &adminservice.DescribeClusterRequest{})
 	if err != nil {
-		return Cluster{}, err
+		return lane.Cluster{}, err
 	}
-	return Cluster{
+	return lane.Cluster{
 		Name:            resp.GetClusterName(),
 		ServerVersion:   resp.GetServerVersion(),
 		MatchingMembers: members(resp, "matching"),

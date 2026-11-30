@@ -2,7 +2,6 @@ package admin
 
 import (
 	"context"
-	"time"
 
 	"github.com/tczhao/temporal-dlq-redriver/internal/lane"
 	commonpb "go.temporal.io/api/common/v1"
@@ -15,18 +14,7 @@ import (
 
 const batchSize = 25
 
-type JobState string
-
-const (
-	JobRunning   JobState = "running"
-	JobCompleted JobState = "completed"
-	JobFailed    JobState = "failed"
-)
-
-type Job struct {
-	State     JobState
-	StartTime time.Time
-}
+var _ lane.Writer = (*Writer)(nil)
 
 type Writer struct {
 	client adminservice.AdminServiceClient
@@ -54,22 +42,26 @@ func (w *Writer) MergeDLQTasks(ctx context.Context, category lane.Category, clus
 	return resp.GetJobToken(), nil
 }
 
-func (w *Writer) DescribeDLQJob(ctx context.Context, token []byte) (Job, error) {
-	resp, err := w.client.DescribeDLQJob(ctx, &adminservice.DescribeDLQJobRequest{JobToken: token})
-	if err != nil {
-		return Job{}, err
-	}
-	return Job{State: jobState(resp.GetOperationState()), StartTime: resp.GetStartTime().AsTime()}, nil
+func (w *Writer) DescribeLatestJob(ctx context.Context, queue string) (lane.Job, error) {
+	return lane.Job{}, nil
 }
 
-func jobState(s enumsspb.DLQOperationState) JobState {
+func (w *Writer) DescribeDLQJob(ctx context.Context, token []byte) (lane.Job, error) {
+	resp, err := w.client.DescribeDLQJob(ctx, &adminservice.DescribeDLQJobRequest{JobToken: token})
+	if err != nil {
+		return lane.Job{}, err
+	}
+	return lane.Job{State: jobState(resp.GetOperationState()), StartTime: resp.GetStartTime().AsTime()}, nil
+}
+
+func jobState(s enumsspb.DLQOperationState) lane.JobState {
 	switch s {
 	case enumsspb.DLQ_OPERATION_STATE_RUNNING:
-		return JobRunning
+		return lane.JobRunning
 	case enumsspb.DLQ_OPERATION_STATE_COMPLETED:
-		return JobCompleted
+		return lane.JobCompleted
 	}
-	return JobFailed
+	return lane.JobFailed
 }
 
 func (w *Writer) CancelDLQJob(ctx context.Context, token []byte, reason string) (bool, error) {

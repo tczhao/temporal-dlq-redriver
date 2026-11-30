@@ -1,6 +1,45 @@
 package lane
 
-import "time"
+import (
+	"context"
+	"time"
+)
+
+type Reader interface {
+	ListQueues(ctx context.Context, pageSize int, token []byte) ([]Queue, []byte, error)
+	GetDLQTasks(ctx context.Context, category Category, cluster string, pageSize int, token []byte) ([]Row, []byte, error)
+	GetNamespace(ctx context.Context, id string) (bool, error)
+	DeepHealthCheck(ctx context.Context) (bool, error)
+	DescribeCluster(ctx context.Context) (Cluster, error)
+}
+
+type Writer interface {
+	DescribeLatestJob(ctx context.Context, queue string) (Job, error)
+	MergeDLQTasks(ctx context.Context, category Category, cluster string, maxID int64) ([]byte, error)
+	DescribeDLQJob(ctx context.Context, token []byte) (Job, error)
+	CancelDLQJob(ctx context.Context, token []byte, reason string) (bool, error)
+	RefreshWorkflowTasks(ctx context.Context, run RunKey) error
+}
+
+type Cluster struct {
+	Name            string
+	ServerVersion   string
+	MatchingMembers int
+	WorkerMembers   int
+}
+
+type JobState string
+
+const (
+	JobRunning   JobState = "running"
+	JobCompleted JobState = "completed"
+	JobFailed    JobState = "failed"
+)
+
+type Job struct {
+	State     JobState
+	StartTime time.Time
+}
 
 type Category int
 
