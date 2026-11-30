@@ -1,3 +1,17 @@
 module github.com/tczhao/temporal-dlq-redriver
 
-go 1.25.8
+go 1.25.14
+
+require (
+	go.temporal.io/api v1.62.2
+	go.temporal.io/server v1.30.8
+	google.golang.org/grpc v1.83.2
+	google.golang.org/protobuf v1.36.11
+)
+
+require (
+	golang.org/x/net v0.58.0 // indirect
+	golang.org/x/sys v0.47.0 // indirect
+	golang.org/x/text v0.41.0 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa // indirect
+)
