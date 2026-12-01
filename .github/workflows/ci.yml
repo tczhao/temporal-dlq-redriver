@@ -43,5 +43,10 @@ jobs:
         run: helm lint deploy/chart
       - name: helm template
         run: helm template deploy/chart --set serviceMonitor.enabled=true,networkPolicy.enabled=true,networkPolicy.scrapeNamespace=monitoring,secretName=temporal-dlq-redriver,tls.ca=ca.crt,tokenFile=token
+      - name: image pull secrets render
+        run: |
+          out="$(helm template deploy/chart --set 'imagePullSecrets={ghcr}')"
+          echo "$out" | grep -A1 'imagePullSecrets:' | grep -q 'name: "ghcr"'
+          ! helm template deploy/chart | grep -q 'imagePullSecrets:'
       - name: promtool
         run: docker run --rm -v "$PWD/deploy/alerts:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 check rules /rules/temporal-dlq-redriver.rules.yaml
