@@ -4,7 +4,7 @@ Drill-down of components 5 to 8 in [PLAN.md](../PLAN.md): connection and configu
 
 ## TL;DR
 
-The lane dials one frontend, TLS-verified unless `--insecure`, with an optional bearer token, and needs a system admin claim; every threshold is a flag, and the few fixed counts are listed as constants. It ships as an image, binaries and a Helm chart with one replica and no Kubernetes API access, exports eight `temporal_dlq_` metrics and five example alert rules, and has runbooks for a backlog drain, each escalation, a long hold, lane down and purge. An e2e harness on Temporal v1.30.8 runs 14 scenarios on Postgres and on Cassandra, with no failpoints.
+The lane dials one frontend, TLS-verified unless `--insecure`, with an optional bearer token, and needs a system admin claim; every threshold is a flag, and the few fixed counts are listed as constants. It ships as an image, binaries and a Helm chart with one replica and no Kubernetes API access, exports eight `temporal_dlq_` metrics and five example alert rules, and has runbooks for a backlog drain, each escalation, a long hold, lane down and purge. An e2e harness on Temporal v1.30.8 runs 14 scenarios on Postgres, and scenarios 1, 2 and the planted-row ones on Cassandra, with no failpoints.
 
 ## Connection
 
@@ -230,28 +230,29 @@ A person, with their own access, never from the lane. The lane needs no pause: i
 
 | Piece | Choice |
 |---|---|
-| Cluster | kind or docker compose, one node |
-| Database | a matrix: Postgres 16 for persistence and visibility; Cassandra for persistence with Postgres 16 for visibility, since 1.30 has no Cassandra visibility store (`common/persistence/visibility/store/` holds only `elasticsearch` and `sql`) |
-| Schema | `temporal-sql-tool` and `temporal-cassandra-tool` (`tools/sql`, `tools/cassandra`) create and update the schemas before the server starts; the harness then registers the test namespace through the frontend |
-| Fault injection | toxiproxy in front of the database: one listener for history persistence, one for visibility. Cassandra behind toxiproxy needs `disableInitialHostLookup: true`, or the driver dials the hosts it discovers (`common/config/config.go:375-376`) |
-| Temporal | `temporalio/server:1.30.8`, one container per service, each started with `--service` set to frontend, history, matching or worker (`cmd/server/main.go:137`), so each can be stopped or paused; file-based dynamic config with `history.TaskDLQUnexpectedErrorAttempts: 3` |
-| Lane | the real image, `--mode auto --cutoff=3m --quiet=20s --job-deadline=30s`; scenario 1 runs it with `--mode dry-run` |
-| Test worker | Go SDK worker whose activity records each execution (workflow ID, activity ID, attempt) in a table, so "ran exactly once" is a query |
-| Driver | `go test ./test/e2e` |
-| Cadence | unit tests on every PR; e2e nightly and before release |
+| Cluster | docker compose, one container per service, `test/e2e/compose.yaml` |
+| Database | a matrix in `.github/workflows/e2e.yml`: Postgres 16 for persistence and visibility; Cassandra 4.1 for persistence with Postgres 16 for visibility, since 1.30 has no Cassandra visibility store (`common/persistence/visibility/store/` holds only `elasticsearch` and `sql`). `COMPOSE_FILE=compose.yaml:compose.cassandra.yaml` and `E2E_DB=cassandra` select the second |
+| Schema | `temporal-sql-tool` (`schema.sh`) and `temporal-cassandra-tool` (`schema-cassandra.sh`) create and update the schemas before the server starts; the harness then registers the test namespace through the frontend |
+| Fault injection | toxiproxy between history and its Postgres, one listener (`toxiproxy.json`), driven over its HTTP API; `docker compose stop` and `pause` on the matching and worker containers. Nothing sits in front of Cassandra: scenario 3 runs on Postgres only. Cassandra behind toxiproxy would need `disableInitialHostLookup: true`, or the driver dials the hosts it discovers (`common/config/config.go:375-376`) |
+| Temporal | `temporalio/server:1.30.8`, one container per service, each started through the `TEMPORAL_SERVICES` env var set to frontend, history, matching or worker (`cmd/server/main.go:137`), so each can be stopped or paused; file-based dynamic config with `history.TaskDLQUnexpectedErrorAttempts: 3`. On Cassandra, `TEMPORAL_SERVER_CONFIG_FILE_PATH` points every service at `server-cassandra.yaml`, because the image's embedded config has no SQL visibility store next to Cassandra (`common/config/config_template_embedded.yaml`) |
+| Lane | the binary built from the checkout, one process per scenario: `--mode auto --tick 1s --quiet 5s --poll 1s`, with overrides where a scenario needs them (S3 `--quiet 20s`; S4 `--quiet 10s`; S6 `--batch-size 1 --job-deadline 15s`, and `--poll 5s` for the job paused before its first Describe; S8 `--cutoff 1m --cleanup-pause 15s`; S12 `--quiet 2s --batch-size 1`). Scenario 1 runs it with `--mode dry-run` |
+| Test worker | none from an SDK: the test calls WorkflowService itself, answers each workflow task with the commands the scenario needs, and completes activity tasks while counting them in memory, so "ran exactly once" is a count per activity ID |
+| Isolation | every scenario starts and ends with the services up, toxiproxy reset and the three in-scope queues purged once no job runs on them (`fresh` in `harness_test.go`) |
+| No IDs | scenario 11 runs in every scenario: each lane, `plan` and `drain` process is checked at exit, its output and its last `/metrics` scrape, against every namespace, workflow and run ID the test used |
+| Driver | `go test -tags e2e ./test/e2e`. Postgres runs every scenario; Cassandra runs S1, S2 and the planted-row scenarios S7, S8, S10 and S13 |
+| Cadence | unit tests on every PR; e2e on push to `tdd/e2e`, nightly, on dispatch and before release |
 | Wall time | about 20 to 30 min per backend (estimate) |
 
 ### Parking on purpose
 
 | Category | How | Note |
 |---|---|---|
-| transfer | Stop matching; start a workflow (workflow task) and signal a waiting one so it schedules an activity (activity task) | Seconds at 3 attempts (unmeasured) |
-| timer | An activity with a retry policy fails once while matching is up; stop matching before the retry timer fires | `ACTIVITY_RETRY_TIMER` calls matching directly (`service/history/timer_queue_active_task_executor.go:518-601`) |
-| visibility | toxiproxy cuts the visibility listener | Only visibility tasks fail |
-| poison, parks on the first failure | `history.TaskDLQErrorPattern` set to a regex for that error | `service/history/queues/executable.go:594-615`, `common/dynamicconfig/constants.go:2526-2531` at v1.30.8 |
-| any, planted | Capture a real DLQ row's payload, then insert copies straight into the queue table at max + 1. A corrupted blob or unknown type makes an odd row; a namespace ID that does not exist makes a deleted-namespace row; a copy of a merged run's row makes that run re-park | Deterministic: no wait for parks, and IDs stay max + 1 (`common/persistence/sql/queue_v2.go:62-77`) |
+| transfer | Stop matching; start a workflow, poll its workflow task and answer it with N schedule-activity commands | One row in about 5 s at 3 attempts. Scenarios 1, 2, 9, 12 and 14, and the seed below |
+| any, planted | Capture one real parked transfer activity row, the seed, through GetDLQTasks; then insert copies straight into `queue_messages` from the queue's last ID + 1, with `psql`, or `cqlsh` on Cassandra, through `docker compose exec`. Each copy may change the run ID, the namespace ID, the task type and the due time. Timer and visibility rows are `TimerTaskInfo` and `VisibilityTaskInfo` built around the seed's namespace, workflow and shard. An unknown type for the category makes an odd row; a namespace ID that does not exist makes a deleted-namespace row; a copy of a merged run's row makes that run re-park | Deterministic: no wait for parks, and IDs stay max + 1 (`common/persistence/sql/queue_v2.go:62-77`, `common/persistence/cassandra/queue_v2_store.go:111-131`). The workflow ID stays the seed's, so the shard ID in the payload stays right for AddTasks (`service/history/api/addtasks/api.go:85-92`). A queue the server never wrote also gets its metadata row. The harness has no database driver |
 
-The attempts limit is read through a dynamic config function at check time (`executable.go:578`), so a file change applies without restart; the file poll interval is unverified. Stalls are deterministic too: `docker pause` on the worker container freezes a running job.
+Not used: real timer parks (an activity retry timer firing while matching is down, `service/history/timer_queue_active_task_executor.go:518-601`), visibility parks (toxiproxy cutting visibility), and poison parks through `history.TaskDLQErrorPattern` (`service/history/queues/executable.go:594-615`). Planted rows cover those categories.
+
+The attempts limit is read through a dynamic config function at check time (`executable.go:578`), so a file change applies without restart; the file poll interval is unverified. Stalls are deterministic too: `docker pause` on the worker container freezes a running job. While it is paused DescribeDLQJob fails, because it queries the job workflow (`service/frontend/admin_handler.go:2143-2161`), but CancelDLQJob still works: it terminates the workflow through history (`:2196-2215`).
 
 ### Scenarios
 
