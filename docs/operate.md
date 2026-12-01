@@ -234,14 +234,14 @@ A person, with their own access, never from the lane. The lane needs no pause: i
 | Database | a matrix in `.github/workflows/e2e.yml`: Postgres 16 for persistence and visibility; Cassandra 4.1 for persistence with Postgres 16 for visibility, since 1.30 has no Cassandra visibility store (`common/persistence/visibility/store/` holds only `elasticsearch` and `sql`). `COMPOSE_FILE=compose.yaml:compose.cassandra.yaml` and `E2E_DB=cassandra` select the second |
 | Schema | `temporal-sql-tool` (`schema.sh`) and `temporal-cassandra-tool` (`schema-cassandra.sh`) create and update the schemas before the server starts; the harness then registers the test namespace through the frontend |
 | Fault injection | toxiproxy between history and its Postgres, one listener (`toxiproxy.json`), driven over its HTTP API; `docker compose stop` and `pause` on the matching and worker containers. Nothing sits in front of Cassandra: scenario 3 runs on Postgres only. Cassandra behind toxiproxy would need `disableInitialHostLookup: true`, or the driver dials the hosts it discovers (`common/config/config.go:375-376`) |
-| Temporal | `temporalio/server:1.30.8`, one container per service, each started through the `TEMPORAL_SERVICES` env var set to frontend, history, matching or worker (`cmd/server/main.go:137`), so each can be stopped or paused; file-based dynamic config with `history.TaskDLQUnexpectedErrorAttempts: 3`. On Cassandra, `TEMPORAL_SERVER_CONFIG_FILE_PATH` points every service at `server-cassandra.yaml`, because the image's embedded config has no SQL visibility store next to Cassandra (`common/config/config_template_embedded.yaml`). The Cassandra services also restart on failure: on a fresh keyspace all four race to save the cluster metadata, and the losers exit with "SaveClusterMetadata operation encountered concurrent write"; Postgres needs neither |
+| Temporal | `temporalio/server:1.30.8`, one container per service, each started through the `TEMPORAL_SERVICES` env var set to frontend, history, matching or worker (`cmd/server/main.go:137`), so each can be stopped or paused; file-based dynamic config with `history.TaskDLQUnexpectedErrorAttempts: 3`. On Cassandra, `TEMPORAL_SERVER_CONFIG_FILE_PATH` points every service at `server-cassandra.yaml`, because the image's embedded config has no SQL visibility store next to Cassandra (`common/config/config_template_embedded.yaml`). Every service restarts on failure: on a fresh database all four race to save the cluster metadata, and the losers exit, with "Failed to apply cluster metadata" on Postgres or "SaveClusterMetadata operation encountered concurrent write" on Cassandra (`temporal/fx.go:730-755`) |
 | Lane | the binary built from the checkout, one process per scenario: `--mode auto --tick 1s --quiet 5s --poll 1s`, with overrides where a scenario needs them (S3 `--quiet 20s`; S4 `--quiet 10s`; S6 `--batch-size 1 --job-deadline 15s`, and `--poll 5s` for the job paused before its first Describe; S8 `--cutoff 1m --cleanup-pause 15s`; S12 `--quiet 2s --batch-size 1`). Scenario 1 runs it with `--mode dry-run` |
 | Test worker | none from an SDK: the test calls WorkflowService itself, answers each workflow task with the commands the scenario needs, and completes activity tasks while counting them in memory, so "ran exactly once" is a count per activity ID |
 | Isolation | every scenario starts and ends with the services up, toxiproxy reset and the three in-scope queues purged once no job runs on them (`fresh` in `harness_test.go`) |
 | No IDs | scenario 11 runs in every scenario: each lane, `plan` and `drain` process is checked at exit, its output and its last `/metrics` scrape, against every namespace, workflow and run ID the test used |
 | Driver | `go test -tags e2e ./test/e2e`. Postgres runs every scenario; Cassandra runs S1, S2 and the planted-row scenarios S7, S8, S10 and S13 |
 | Cadence | unit tests on every PR; e2e on push to `tdd/e2e`, nightly, on dispatch and before release |
-| Wall time | about 20 to 30 min per backend (estimate) |
+| Wall time | measured on GitHub runners: about 18 min on Postgres (17 of them tests) and 10 min on Cassandra (7 of them tests); scenario 10 alone waits out the 5 min `NotBefore` after a foreign job |
 
 ### Parking on purpose
 
@@ -338,7 +338,7 @@ Chart: `helm template` renders one replica, Recreate, `automountServiceAccountTo
 | Series per cluster | about 30 lane series plus up to tens of admin-error series and about 45 Go runtime and process series |
 | Log volume | one line per change, a few KB a day |
 | Resources | about 20m CPU and 64Mi memory requested |
-| e2e wall time | about 20 to 30 min per backend |
+| e2e wall time | about 18 min on Postgres and 10 min on Cassandra (measured) |
 
 ## Open, to settle in e2e
 

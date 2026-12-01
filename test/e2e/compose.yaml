@@ -1,7 +1,12 @@
 name: dlq-e2e
 
+# On a fresh database all four services race to save the cluster metadata;
+# the losers exit ("Failed to apply cluster metadata", or on Cassandra
+# "SaveClusterMetadata operation encountered concurrent write") and come back
+# to find it saved.
 x-temporal: &temporal
   image: temporalio/server:1.30.8@sha256:54c59485b185ad787061f9a2ed72bd31c8efeae2d4144c61f22873df52c3c781
+  restart: on-failure
   depends_on:
     schema:
       condition: service_completed_successfully

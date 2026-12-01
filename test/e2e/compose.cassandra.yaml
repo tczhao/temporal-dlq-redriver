@@ -1,11 +1,7 @@
 # Cassandra for persistence, Postgres for visibility: layered on compose.yaml
 # with COMPOSE_FILE=compose.yaml:compose.cassandra.yaml.
 
-# On first start every service races to save the cluster metadata; on
-# Cassandra the losers exit with "SaveClusterMetadata operation encountered
-# concurrent write" and come back to find it saved.
 x-cassandra: &cassandra
-  restart: on-failure
   environment:
     TEMPORAL_SERVER_CONFIG_FILE_PATH: /etc/temporal/server-cassandra.yaml
   volumes:
