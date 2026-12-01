@@ -63,7 +63,7 @@ func (l *Lane) job(ctx context.Context, q *Queue, maxID int64) outcome {
 	case err == nil && latest.State == JobRunning:
 		return outcome{pause: true}
 	case err != nil && status.Code(err) != codes.NotFound:
-		return outcome{result: ResultFailed, counts: true, pause: true}
+		return outcome{pause: true}
 	}
 	token, err := l.w.MergeDLQTasks(ctx, q.Category, l.o.Cluster, maxID)
 	switch {

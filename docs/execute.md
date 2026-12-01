@@ -57,7 +57,7 @@ Before every MergeDLQTasks, `DescribeDLQJob` with a token the lane builds: `admi
 |---|---|
 | RUNNING, whatever its operation and max | Foreign: a person's job, a concurrent drain's, or one left from before a restart. `NotBefore = +5 min`; never cancelled; no failure counted |
 | NotFound, COMPLETED or FAILED | Start our job. The run MergeDLQTasks returns is ours: the run the pre-check saw had ended, so the call starts a new one |
-| Any other error | No merge: `failed`, `NotBefore = +5 min` |
+| Any other error | Ownership unknown: no merge, `NotBefore = +5 min`, no result and no failure counted. Only failures of our own job count toward `merge-failed`. e2e saw FailedPrecondition right after a matching restart; in a rolling restart the matching ring never empties, so G3 can't shield it, and counting it would escalate a healthy queue. A pre-check that keeps failing holds the queue `job`, which alert 5 reports after 1 h |
 
 The pre-check needs the worker service for its query, which G4 already requires. A job someone starts in the one round trip between the pre-check and our call is taken for ours (accepted risk, [flow.md](flow.md#accepted-risks)). The workflow-ID format and the token proto are server internals, covered by the version gate and the CI matrix ([flow.md](flow.md#admin-client)).
 
@@ -191,6 +191,8 @@ Up to 25 sequential AddTasks fit the 15 s activity timeout even at 500 ms each (
 | Also require a StartTime after our call | Skew between the lane's clock and the server's can make every one of our jobs look foreign |
 | Cancel whatever runs on the queue at the deadline | Could kill a person's purge or slow merge |
 
+A failed pre-check is a hold, not a merge failure (decided 1 Dec 2026 after e2e): the alternative, counting it, escalated healthy queues during rolling matching restarts.
+
 **Would change if** DescribeDLQJob starts returning the run ID, or the job's workflow ID format changes.
 
 ### E4. One refresh attempt per run
@@ -230,6 +232,7 @@ Through the public act step and `drain`, with a fake `Writer`, a fake `Reader` a
 3. Pre-check: the DescribeDLQJob token is `manage-dlq-tasks-<queue name>` with an empty run ID, sent before MergeDLQTasks.
 4. Pre-check NotFound, COMPLETED or FAILED: MergeDLQTasks; polled every 5 s; COMPLETED up to max is `ok`; runs with no live entry enter the repeat map with `Last` of every in-scope queue and `OldestDue`; a live entry is left unchanged; failures reset.
 5. Pre-check RUNNING, a MERGE with our max included: no MergeDLQTasks, no cancel; `NotBefore` 5 min ahead; no failure counted.
+5a. Pre-check fails (for example FailedPrecondition after a matching restart): no MergeDLQTasks; `NotBefore` 5 min ahead; no result and no failure counted, so two in a row never escalate `merge-failed`.
 6. Still RUNNING at the deadline: exactly one CancelDLQJob with no Describe before it, also while Describe fails; `cancelled`; failure counted. A first successful Describe later than StartTime moves the deadline to 5 min after it.
 7. A bad G1 reading during the wait: one CancelDLQJob; `cancelled`; no failure counted.
 8. Describe never answers: no cancel; `failed`; `NotBefore` 5 min ahead.
