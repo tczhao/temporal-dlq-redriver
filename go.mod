@@ -1,6 +1,6 @@
 module github.com/tczhao/temporal-dlq-redriver
 
-go 1.25.14
+go 1.26.11
 
 require (
 	go.temporal.io/api v1.62.2
