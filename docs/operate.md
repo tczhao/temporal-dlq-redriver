@@ -94,7 +94,7 @@ No Role or RoleBinding. The chart creates no Secret. Pod security: `runAsNonRoot
 | Chart | `deploy/chart`, packaged with version `X.Y.Z` and `appVersion` `vX.Y.Z`, so its default image tag is the image of the same release; pushed to `oci://ghcr.io/tczhao/charts` |
 | Server range | The release notes state the tested range, read from `testedMinor` in `internal/lane/tick.go`, the range the version gate allows: v1.30.x |
 | Build | Go from `go.mod`, 1.26.11, in CI and in the image's build stage. The server module needs `go 1.25.8` or later (`go.mod:3`) |
-| Licences | `LICENSE` (Apache-2.0) and `THIRD_PARTY_NOTICES`, at `/` in the image and on the release. `scripts/notices.sh` writes the notices: for every module `go list -deps` finds in the binary, its path, version, licence and NOTICE files from the module cache, MIT for `go.temporal.io/server` (the proto packages compiled in) and `go.temporal.io/api`. It fails if a module has no licence file |
+| Licences | `LICENSE` (MIT) and `THIRD_PARTY_NOTICES`, at `/` in the image and on the release. `scripts/notices.sh` writes the notices: for every module `go list -deps` finds in the binary, its path, version, licence and NOTICE files from the module cache, MIT for `go.temporal.io/server` (the proto packages compiled in) and `go.temporal.io/api`. It fails if a module has no licence file |
 | Permissions | `contents: read`; only the publish job gets `contents: write` and `packages: write`, through `GITHUB_TOKEN` |
 
 To cut a release:

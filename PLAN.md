@@ -1,6 +1,6 @@
 # temporal-dlq-redriver plan
 
-temporal-dlq-redriver redrives Temporal history tasks parked in the history-task DLQ of a self-hosted cluster. This is the top level; each component has a drill-down under `docs/`. Licensed under Apache-2.0 ([LICENSE](LICENSE)).
+temporal-dlq-redriver redrives Temporal history tasks parked in the history-task DLQ of a self-hosted cluster. This is the top level; each component has a drill-down under `docs/`. Licensed under MIT ([LICENSE](LICENSE)).
 
 ## Goal
 
@@ -78,10 +78,11 @@ Every adopter starts with a backlog, so drain and the age exemptions are product
 - **30 Nov 2026.** G3 is "matching has members" in DescribeCluster's ring, replacing a Kubernetes readiness read.
 - **30 Nov 2026.** Adopt the simplified in-memory design: Temporal already holds drain progress (min ID), the running job (MergeDLQTasks returns it) and row age (the task's visibility_time). Superseded: the Lease, the state and heartbeat ConfigMaps, HMAC fingerprints, write-ahead intents and the 5 s tick, along with the person request queue and the Kubernetes guard reads.
 - **30 Nov 2026.** Keep the age exemptions in the auto lane: visibility rows and timer `DELETE_HISTORY_EVENT` rows merge at any age.
-- **30 Nov 2026.** The project is open source and generic; any self-hosted cluster is one deployment of it. Licence Apache-2.0; the image and binaries also carry third-party notices, including the MIT licences of `go.temporal.io/server` and `go.temporal.io/api`.
+- **30 Nov 2026.** The project is open source and generic; any self-hosted cluster is one deployment of it. Licence Apache-2.0 at first (v0.1.0 shipped under it); the image and binaries also carry third-party notices, including the MIT licences of `go.temporal.io/server` and `go.temporal.io/api`.
 - **30 Nov 2026.** Every component is built test-first: unit tests on every PR, the e2e matrix nightly and before every release. Releases publish a multi-arch image, `temporal-dlq-redriver` binaries for linux and darwin, and the chart as an OCI artifact, and state the tested server range ([docs/operate.md](docs/operate.md#release)).
 - **30 Nov 2026.** Pre-implementation review applied: job ownership by a pre-check instead of the max, GetNamespace for deleted namespaces, per-queue repeat memory, per-queue read holds, a fifth alert ([docs/review.md](docs/review.md#pre-implementation-review-30-nov-2026)).
 - **30 Nov 2026.** Name `temporal-dlq-redriver`, repo `github.com/tczhao/temporal-dlq-redriver`, image `ghcr.io/tczhao/temporal-dlq-redriver`. Metric names keep the shorter `temporal_dlq_` prefix.
+- **1 Dec 2026.** Licence changed to MIT, copyright "the temporal-dlq-redriver authors". v0.1.0 was released under Apache-2.0; later releases are MIT.
 
 ## Open
 
