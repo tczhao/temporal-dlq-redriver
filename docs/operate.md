@@ -234,7 +234,7 @@ A person, with their own access, never from the lane. The lane needs no pause: i
 | Database | a matrix in `.github/workflows/e2e.yml`: Postgres 16 for persistence and visibility; Cassandra 4.1 for persistence with Postgres 16 for visibility, since 1.30 has no Cassandra visibility store (`common/persistence/visibility/store/` holds only `elasticsearch` and `sql`). `COMPOSE_FILE=compose.yaml:compose.cassandra.yaml` and `E2E_DB=cassandra` select the second |
 | Schema | `temporal-sql-tool` (`schema.sh`) and `temporal-cassandra-tool` (`schema-cassandra.sh`) create and update the schemas before the server starts; the harness then registers the test namespace through the frontend |
 | Fault injection | toxiproxy between history and its Postgres, one listener (`toxiproxy.json`), driven over its HTTP API; `docker compose stop` and `pause` on the matching and worker containers. Nothing sits in front of Cassandra: scenario 3 runs on Postgres only. Cassandra behind toxiproxy would need `disableInitialHostLookup: true`, or the driver dials the hosts it discovers (`common/config/config.go:375-376`) |
-| Temporal | `temporalio/server:1.30.8`, one container per service, each started through the `TEMPORAL_SERVICES` env var set to frontend, history, matching or worker (`cmd/server/main.go:137`), so each can be stopped or paused; file-based dynamic config with `history.TaskDLQUnexpectedErrorAttempts: 3`. On Cassandra, `TEMPORAL_SERVER_CONFIG_FILE_PATH` points every service at `server-cassandra.yaml`, because the image's embedded config has no SQL visibility store next to Cassandra (`common/config/config_template_embedded.yaml`) |
+| Temporal | `temporalio/server:1.30.8`, one container per service, each started through the `TEMPORAL_SERVICES` env var set to frontend, history, matching or worker (`cmd/server/main.go:137`), so each can be stopped or paused; file-based dynamic config with `history.TaskDLQUnexpectedErrorAttempts: 3`. On Cassandra, `TEMPORAL_SERVER_CONFIG_FILE_PATH` points every service at `server-cassandra.yaml`, because the image's embedded config has no SQL visibility store next to Cassandra (`common/config/config_template_embedded.yaml`). The Cassandra services also restart on failure: on a fresh keyspace all four race to save the cluster metadata, and the losers exit with "SaveClusterMetadata operation encountered concurrent write"; Postgres needs neither |
 | Lane | the binary built from the checkout, one process per scenario: `--mode auto --tick 1s --quiet 5s --poll 1s`, with overrides where a scenario needs them (S3 `--quiet 20s`; S4 `--quiet 10s`; S6 `--batch-size 1 --job-deadline 15s`, and `--poll 5s` for the job paused before its first Describe; S8 `--cutoff 1m --cleanup-pause 15s`; S12 `--quiet 2s --batch-size 1`). Scenario 1 runs it with `--mode dry-run` |
 | Test worker | none from an SDK: the test calls WorkflowService itself, answers each workflow task with the commands the scenario needs, and completes activity tasks while counting them in memory, so "ran exactly once" is a count per activity ID |
 | Isolation | every scenario starts and ends with the services up, toxiproxy reset and the three in-scope queues purged once no job runs on them (`fresh` in `harness_test.go`) |
@@ -272,6 +272,11 @@ The attempts limit is read through a dynamic config function at check time (`exe
 | 12 | Kill during a job | The lane is killed while a job runs: no row lost, no activity run twice, never two jobs on one queue, and the restarted lane waits a quiet window and waits out the surviving job |
 | 13 | Deleted namespace | Planted rows with a namespace ID that does not exist: escalated `odd`, never merged, no `merge-failed` |
 | 14 | A person's default-max merge | A person's tdbg merge without `--last-message-id`, so its max is the queue's last ID, the max the lane would plan: waited out, never cancelled |
+
+### Found in e2e
+
+- **DeepHealthCheck trips on database latency.** With 1 s added to history's Postgres it answers NOT_SERVING: the persistence latency average passes `history.healthPersistenceLatencyFailure`, 500 ms (`service/history/handler.go:221-226`, `common/dynamicconfig/constants.go:2695-2699`). The lane's ListQueues times out at its 5 s deadline too, so those ticks act on nothing.
+- **DescribeDLQJob fails for a while after matching restarts.** Until the worker's pollers reach the new matching, its query is rejected FailedPrecondition, "no poller seen for task queue recently" (`service/matching/matcher.go:50, 239-243`; `matching.queryPollerUnavailableWindow`, 20 s). A pre-check that meets it ends `failed` with `NotBefore` 5 min ahead, as [execute.md](execute.md#ownership) says. A lane that saw the matching ring empty is held anyway by G3's quiet window; one started just after the restart, or one whose ring never emptied, is not. The harness waits for that query to answer before each scenario.
 
 ## Decisions
 
@@ -337,7 +342,6 @@ Chart: `helm template` renders one replica, Recreate, `automountServiceAccountTo
 ## Open, to settle in e2e
 
 - Anything relevant that changed between 1.30.4 and 1.30.8: the DLQ job workflow, DescribeDLQJob, CancelDLQJob, RefreshWorkflowTasks, DescribeCluster and DeepHealthCheck.
-- Whether DeepHealthCheck trips in the latency scenario.
 - Job duration and transactions per 500-row job, at normal and slowed database speed, on both backends.
 - Whether a refreshed run's leftover rows are benign for every transfer and timer type the harness can produce.
 - The exported name of `dlq_writes` under each metrics reporter.

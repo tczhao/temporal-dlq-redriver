@@ -78,8 +78,9 @@ func mergedAfterCleanWindow(t *testing.T, p *process, after time.Time, first int
 			bad = time.Now()
 		}
 	}
-	job := waitJob(t, transfer, after)
-	if gap := job.GetStartTime().AsTime().Sub(bad); gap < quiet-2*time.Second {
+	gap := waitJob(t, transfer, after).GetStartTime().AsTime().Sub(bad)
+	t.Logf("the job started %s after the last unhealthy reading", gap)
+	if gap < quiet-2*time.Second {
 		t.Errorf("the job started %s after the last unhealthy reading, want a %s window of clean ones", gap, quiet)
 	}
 	p.waitLog(t, time.Minute, map[string]string{"msg": "action", "action": "merge", "min_id": strconv.FormatInt(first, 10), "result": "ok"})
@@ -98,8 +99,9 @@ func TestNewParksHoldMerges(t *testing.T) {
 		s.plant(t, lane.Transfer, runs(1, row{})...)
 		time.Sleep(quiet / 3)
 	}
-	job := waitJob(t, transfer, after)
-	if gap := job.GetStartTime().AsTime().Sub(last); gap < quiet {
+	gap := waitJob(t, transfer, after).GetStartTime().AsTime().Sub(last)
+	t.Logf("the job started %s after the last park", gap)
+	if gap < quiet {
 		t.Errorf("the job started %s after the last park, want a full %s quiet window", gap, quiet)
 	}
 	p.waitLog(t, time.Minute, map[string]string{"msg": "action", "action": "merge", "task_category": "transfer", "rows": "8", "result": "ok"})

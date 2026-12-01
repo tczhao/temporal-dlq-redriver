@@ -52,7 +52,9 @@ func TestAgeExemptionsAndCleanupPacing(t *testing.T) {
 	p.waitLog(t, time.Minute, map[string]string{"msg": "action", "action": "merge", "task_category": "visibility", "rows": "3", "result": "ok"})
 	first := p.waitLog(t, time.Minute, map[string]string{"msg": "action", "action": "merge", "task_category": "timer", "rows": "100", "result": "ok"})
 	second := p.waitLog(t, 2*time.Minute, map[string]string{"msg": "action", "action": "merge", "task_category": "timer", "rows": "50", "result": "ok"})
-	if gap := at(second).Sub(at(first)); gap < cleanupPause {
+	gap := at(second).Sub(at(first))
+	t.Logf("the second cleanup job ended %s after the first", gap)
+	if gap < cleanupPause {
 		t.Errorf("the second cleanup job ended %s after the first, want at least the %s pause", gap, cleanupPause)
 	}
 	p.waitLog(t, time.Minute, map[string]string{"msg": "escalation", "task_category": "timer", "reason": "old", "rows": "1"})

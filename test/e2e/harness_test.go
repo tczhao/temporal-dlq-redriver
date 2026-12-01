@@ -92,7 +92,9 @@ func setup(m *testing.M) (int, error) {
 }
 
 // healthy wants every ring populated and history serving, the lane's own
-// guards.
+// guards, and the worker answering DescribeDLQJob's query, which the lane's
+// pre-check needs. Right after matching restarts that query fails
+// FailedPrecondition until the worker's pollers reach the new matching.
 func healthy() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -111,6 +113,9 @@ func healthy() error {
 		return errors.New("history is not serving")
 	}
 	cluster, transfer = c.Name, lane.QueueName(lane.Transfer, c.Name)
+	if _, err := latestJob(); status.Code(err) != codes.NotFound {
+		return err
+	}
 	return nil
 }
 
