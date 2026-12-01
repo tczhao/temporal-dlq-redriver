@@ -218,6 +218,37 @@ func TestARunningJobIsWaitedOutNeverCancelled(t *testing.T) {
 	}
 }
 
+// execute.md "Ownership": a pre-check that fails leaves ownership unknown, so
+// the queue is held 5 min and no failure is counted; only our own job's
+// failures count toward merge-failed. e2e saw FailedPrecondition right after a
+// matching restart, when the matching ring never empties.
+func TestAFailedPreCheckHoldsWithoutCountingAFailure(t *testing.T) {
+	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
+	f.errs["DescribeLatestJob"] = status.Error(codes.FailedPrecondition, "")
+	l := auto(f)
+
+	r := afterQuiet(t, l, f)
+	if got := f.writes(); !slices.Equal(got, []string{"DescribeLatestJob"}) || r.Result != "" {
+		t.Errorf("failed pre-check: writes %v, result %q; want only the pre-check and no result", got, r.Result)
+	}
+
+	r = tick(t, l, f, 30*time.Second)
+	if !reflect.DeepEqual(r.Plan.Holds, holds(transferQ, lane.HoldJob)) || len(f.writes()) != 0 {
+		t.Errorf("30 s later: holds %v and writes %v, want hold job and no writes", r.Plan.Holds, f.writes())
+	}
+
+	r = tick(t, l, f, 4*time.Minute+30*time.Second)
+	if got := f.writes(); !slices.Equal(got, []string{"DescribeLatestJob"}) || r.Result != "" {
+		t.Errorf("second failed pre-check: writes %v, result %q; want only the pre-check and no result", got, r.Result)
+	}
+
+	delete(f.errs, "DescribeLatestJob")
+	r = tick(t, l, f, 5*time.Minute)
+	if !slices.Contains(f.writes(), "MergeDLQTasks") || r.Result != lane.ResultOK || len(r.Plan.Escalations) != 0 {
+		t.Errorf("pre-check answering again: writes %v, result %q, escalations %v; want a merge that ends ok and no escalation", f.writes(), r.Result, r.Plan.Escalations)
+	}
+}
+
 // execute.md:85: "| `ok` | Each run with rows in `[Min, Max]` and no live repeat entry gets `{merged, ...}`"; policy.md:114, R2: a run that parks again in transfer after our merge is refreshed; execute.md:229, test 4.
 func TestACompletedJobIsOKAndItsRunsAreRemembered(t *testing.T) {
 	l, f := reparked(t)
