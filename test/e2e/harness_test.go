@@ -5,6 +5,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,8 +28,10 @@ import (
 	commonpb "go.temporal.io/api/common/v1"
 	enumspb "go.temporal.io/api/enums/v1"
 	taskqueuepb "go.temporal.io/api/taskqueue/v1"
+	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/server/api/adminservice/v1"
+	commonspb "go.temporal.io/server/api/common/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -37,9 +40,10 @@ import (
 )
 
 const (
-	address   = "127.0.0.1:7233"
-	namespace = "e2e"
-	identity  = "e2e"
+	address         = "127.0.0.1:7233"
+	namespace       = "dlq-e2e-namespace"
+	identity        = "e2e"
+	systemNamespace = "temporal-system"
 )
 
 var (
@@ -117,10 +121,15 @@ func register() error {
 		Namespace:                        namespace,
 		WorkflowExecutionRetentionPeriod: durationpb.New(24 * time.Hour),
 	})
-	if status.Code(err) == codes.AlreadyExists {
-		return nil
+	if err != nil && status.Code(err) != codes.AlreadyExists {
+		return err
 	}
-	return err
+	resp, err := frontend.DescribeNamespace(ctx, &workflowservice.DescribeNamespaceRequest{Namespace: namespace})
+	if err != nil {
+		return err
+	}
+	remember(namespace, resp.GetNamespaceInfo().GetId())
+	return nil
 }
 
 func retry(within time.Duration, check func() error) error {
@@ -141,8 +150,9 @@ func eventually(t *testing.T, within time.Duration, check func() error) {
 	}
 }
 
+// compose runs against COMPOSE_FILE, or compose.yaml when it is unset.
 func compose(args ...string) error {
-	out, err := exec.Command("docker", append([]string{"compose", "-f", "compose.yaml"}, args...)...).CombinedOutput()
+	out, err := exec.Command("docker", append([]string{"compose"}, args...)...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("docker compose %s: %w\n%s", strings.Join(args, " "), err, out)
 	}
@@ -154,6 +164,87 @@ func mustCompose(t *testing.T, args ...string) {
 	if err := compose(args...); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func pause(t *testing.T, service string) {
+	t.Helper()
+	mustCompose(t, "pause", service)
+	t.Cleanup(func() { _ = compose("unpause", service) })
+}
+
+// gone waits until a ring, as DescribeCluster counts it, is empty.
+func gone(t *testing.T, ring func(lane.Cluster) int) {
+	t.Helper()
+	eventually(t, time.Minute, func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		c, err := reader.DescribeCluster(ctx)
+		if err == nil && ring(c) != 0 {
+			err = fmt.Errorf("%d members left", ring(c))
+		}
+		return err
+	})
+}
+
+func toxiproxy(t *testing.T, method, path, body string) {
+	t.Helper()
+	req, err := http.NewRequest(method, "http://127.0.0.1:8474"+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		out, _ := io.ReadAll(resp.Body)
+		t.Fatalf("toxiproxy %s %s: %s %s", method, path, resp.Status, out)
+	}
+}
+
+// fresh starts a scenario on a healthy cluster with empty in-scope queues, and
+// leaves it that way.
+func fresh(t *testing.T) {
+	t.Helper()
+	reset(t)
+	t.Cleanup(func() { reset(t) })
+}
+
+func reset(t *testing.T) {
+	t.Helper()
+	mustCompose(t, "start", "frontend", "history", "matching", "worker")
+	toxiproxy(t, http.MethodPost, "/reset", "")
+	eventually(t, 3*time.Minute, healthy)
+	empty(t)
+}
+
+// empty purges every in-scope queue, once no job runs on it.
+func empty(t *testing.T) {
+	t.Helper()
+	for _, c := range []lane.Category{lane.Transfer, lane.Timer, lane.Visibility} {
+		name := lane.QueueName(c, cluster)
+		eventually(t, 5*time.Minute, func() error {
+			q, _ := queueNamed(t, name)
+			if q.Count == 0 {
+				return nil
+			}
+			if run, err := jobRun(name, ""); err == nil && run.GetStatus() == enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING {
+				return fmt.Errorf("a job runs on %s", name)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, err := adm.PurgeDLQTasks(ctx, &adminservice.PurgeDLQTasksRequest{
+				DlqKey:                   key(c),
+				InclusiveMaxTaskMetadata: &commonspb.HistoryDLQTaskMetadata{MessageId: q.Last},
+			})
+			return errors.Join(fmt.Errorf("%d rows left on %s", q.Count, name), err)
+		})
+	}
+}
+
+func key(c lane.Category) *commonspb.HistoryDLQKey {
+	return &commonspb.HistoryDLQKey{TaskCategory: int32(c), SourceCluster: cluster, TargetCluster: cluster}
 }
 
 // park parks activity tasks for real: the test holds the workflow task while
@@ -204,7 +295,7 @@ func parked(id string) (int, error) {
 	}
 }
 
-func transferQueue(t *testing.T) lane.Queue {
+func queueNamed(t *testing.T, name string) (lane.Queue, bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -213,11 +304,17 @@ func transferQueue(t *testing.T) lane.Queue {
 		t.Fatal(err)
 	}
 	for _, q := range qs {
-		if q.Name == transfer {
-			return q
+		if q.Name == name {
+			return q, true
 		}
 	}
-	return lane.Queue{}
+	return lane.Queue{}, false
+}
+
+func transferQueue(t *testing.T) lane.Queue {
+	t.Helper()
+	q, _ := queueNamed(t, transfer)
+	return q
 }
 
 func latestJob() (*adminservice.DescribeDLQJobResponse, error) {
@@ -239,6 +336,44 @@ func mustLatestJob(t *testing.T) *adminservice.DescribeDLQJobResponse {
 	return job
 }
 
+// jobRun describes a queue's job workflow, the latest run when runID is empty.
+// Unlike DescribeDLQJob it needs no worker to answer a query.
+func jobRun(queue, runID string) (*workflowpb.WorkflowExecutionInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	resp, err := frontend.DescribeWorkflowExecution(ctx, &workflowservice.DescribeWorkflowExecutionRequest{
+		Namespace: systemNamespace,
+		Execution: &commonpb.WorkflowExecution{WorkflowId: "manage-dlq-tasks-" + queue, RunId: runID},
+	})
+	return resp.GetWorkflowExecutionInfo(), err
+}
+
+// waitJob gives the first job run on queue that started after `after`, running
+// or not.
+func waitJob(t *testing.T, queue string, after time.Time) *workflowpb.WorkflowExecutionInfo {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if run, err := jobRun(queue, ""); err == nil && run.GetStartTime().AsTime().After(after) {
+			return run
+		}
+	}
+	t.Fatalf("no job on %s after %s", queue, after)
+	return nil
+}
+
+func waitClosed(t *testing.T, queue, runID string) enumspb.WorkflowExecutionStatus {
+	t.Helper()
+	var s enumspb.WorkflowExecutionStatus
+	eventually(t, 5*time.Minute, func() error {
+		run, err := jobRun(queue, runID)
+		if s = run.GetStatus(); err == nil && s == enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING {
+			err = errors.New("the job is still running")
+		}
+		return err
+	})
+	return s
+}
+
 func taskQueue(name string) *taskqueuepb.TaskQueue {
 	return &taskqueuepb.TaskQueue{Name: name, Kind: enumspb.TASK_QUEUE_KIND_NORMAL}
 }
@@ -248,7 +383,7 @@ func startWorkflow(t *testing.T, id string) {
 	eventually(t, time.Minute, func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := frontend.StartWorkflowExecution(ctx, &workflowservice.StartWorkflowExecutionRequest{
+		resp, err := frontend.StartWorkflowExecution(ctx, &workflowservice.StartWorkflowExecutionRequest{
 			Namespace:           namespace,
 			WorkflowId:          id,
 			WorkflowType:        &commonpb.WorkflowType{Name: "e2e"},
@@ -257,6 +392,7 @@ func startWorkflow(t *testing.T, id string) {
 			Identity:            identity,
 			RequestId:           id,
 		})
+		remember(id, resp.GetRunId())
 		return err
 	})
 }
@@ -322,11 +458,11 @@ func completeWorkflow() *commandpb.Command {
 }
 
 // workActivities completes every activity task on queue until ctx ends, and
-// sends each task's attempt.
-func workActivities(ctx context.Context, queue string) <-chan int32 {
-	attempts := make(chan int32, 16)
+// sends each task it completed.
+func workActivities(ctx context.Context, queue string) <-chan *workflowservice.PollActivityTaskQueueResponse {
+	tasks := make(chan *workflowservice.PollActivityTaskQueueResponse, 16)
 	go func() {
-		defer close(attempts)
+		defer close(tasks)
 		for ctx.Err() == nil {
 			task, err := pollActivity(ctx, queue)
 			if err != nil {
@@ -336,7 +472,7 @@ func workActivities(ctx context.Context, queue string) <-chan int32 {
 			if len(task.GetTaskToken()) == 0 {
 				continue
 			}
-			attempts <- task.GetAttempt()
+			tasks <- task
 			_, _ = frontend.RespondActivityTaskCompleted(ctx, &workflowservice.RespondActivityTaskCompletedRequest{
 				Namespace: namespace,
 				TaskToken: task.GetTaskToken(),
@@ -344,7 +480,7 @@ func workActivities(ctx context.Context, queue string) <-chan int32 {
 			})
 		}
 	}()
-	return attempts
+	return tasks
 }
 
 func pollActivity(ctx context.Context, queue string) (*workflowservice.PollActivityTaskQueueResponse, error) {
@@ -379,28 +515,46 @@ func plan(t *testing.T) []map[string]any {
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
+	noIDs(t, "plan output", out)
 	return parse(out)
 }
 
-// process is a running lane: `run` with its stdout kept for the test.
+func laneFlags(extra ...string) []string {
+	return append([]string{"--mode", "auto", "--tick", "1s", "--quiet", "5s", "--poll", "1s"}, extra...)
+}
+
+// process is a running command of the binary, with its output kept for the
+// test.
 type process struct {
 	cmd     *exec.Cmd
 	metrics string
+	done    chan struct{}
+	err     error
+	once    sync.Once
 	mu      sync.Mutex
 	out     []byte
 }
 
-func startLane(t *testing.T, flags ...string) *process {
+func start(t *testing.T, command string, flags ...string) *process {
 	t.Helper()
 	addr := freeAddr(t)
-	p := &process{metrics: "http://" + addr + "/metrics"}
-	p.cmd = exec.Command(bin, append([]string{"run", "--address", address, "--insecure", "--metrics-addr", addr}, flags...)...)
+	p := &process{metrics: "http://" + addr + "/metrics", done: make(chan struct{})}
+	p.cmd = exec.Command(bin, append([]string{command, "--address", address, "--insecure", "--metrics-addr", addr}, flags...)...)
 	p.cmd.Stdout, p.cmd.Stderr = p, p
 	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	go func() {
+		p.err = p.cmd.Wait()
+		close(p.done)
+	}()
 	t.Cleanup(func() { p.stop(t) })
 	return p
+}
+
+func startLane(t *testing.T, flags ...string) *process {
+	t.Helper()
+	return start(t, "run", flags...)
 }
 
 func (p *process) Write(b []byte) (int, error) {
@@ -416,35 +570,64 @@ func (p *process) output() []byte {
 	return bytes.Clone(p.out)
 }
 
+// stop also checks scenario 11 on everything the process exported and printed.
 func (p *process) stop(t *testing.T) {
-	if p.cmd.ProcessState != nil {
-		return
+	p.once.Do(func() {
+		if body, err := p.scrape(); err == nil {
+			noIDs(t, "/metrics", body)
+		}
+		_ = p.cmd.Process.Signal(syscall.SIGTERM)
+		<-p.done
+		noIDs(t, "output", p.output())
+		t.Logf("%s output:\n%s", p.cmd.Args[1], p.output())
+	})
+}
+
+func (p *process) kill() {
+	_ = p.cmd.Process.Kill()
+	<-p.done
+}
+
+func (p *process) exit(t *testing.T, within time.Duration) error {
+	t.Helper()
+	select {
+	case <-p.done:
+		return p.err
+	case <-time.After(within):
+		t.Fatalf("%s still running after %s", p.cmd.Args[1], within)
+		return nil
 	}
-	_ = p.cmd.Process.Signal(syscall.SIGTERM)
-	_ = p.cmd.Wait()
-	t.Logf("lane output:\n%s", p.output())
 }
 
 func (p *process) waitLog(t *testing.T, within time.Duration, want map[string]string) map[string]any {
 	t.Helper()
-	var line map[string]any
+	return p.waitLogs(t, within, want, 1)[0]
+}
+
+func (p *process) waitLogs(t *testing.T, within time.Duration, want map[string]string, n int) []map[string]any {
+	t.Helper()
+	var lines []map[string]any
 	eventually(t, within, func() error {
-		if line = find(parse(p.output()), want); line == nil {
-			return fmt.Errorf("no lane log line with %v", want)
+		if lines = all(parse(p.output()), want); len(lines) < n {
+			return fmt.Errorf("%d of %d log lines with %v", len(lines), n, want)
 		}
 		return nil
 	})
-	return line
+	return lines
+}
+
+func (p *process) scrape() ([]byte, error) {
+	resp, err := http.Get(p.metrics)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return io.ReadAll(resp.Body)
 }
 
 func (p *process) metric(t *testing.T, series string) float64 {
 	t.Helper()
-	resp, err := http.Get(p.metrics)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := p.scrape()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,6 +644,11 @@ func (p *process) metric(t *testing.T, series string) float64 {
 	return 0
 }
 
+func (p *process) actions(t *testing.T, action, result string) float64 {
+	t.Helper()
+	return p.metric(t, fmt.Sprintf(`temporal_dlq_actions_total{action="%s",result="%s"}`, action, result))
+}
+
 func freeAddr(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -469,6 +657,43 @@ func freeAddr(t *testing.T) string {
 	}
 	defer l.Close()
 	return l.Addr().String()
+}
+
+var ids struct {
+	sync.Mutex
+	all [][]byte
+}
+
+// remember records a namespace, workflow or run ID the test used, for
+// scenario 11.
+func remember(id ...string) {
+	ids.Lock()
+	defer ids.Unlock()
+	for _, s := range id {
+		if s != "" {
+			ids.all = append(ids.all, []byte(s))
+		}
+	}
+}
+
+// noIDs is scenario 11: no namespace, workflow or run ID in logs or metrics.
+func noIDs(t *testing.T, where string, out []byte) {
+	t.Helper()
+	ids.Lock()
+	defer ids.Unlock()
+	for _, id := range ids.all {
+		if bytes.Contains(out, id) {
+			t.Errorf("%s carries the test ID %s", where, id)
+		}
+	}
+}
+
+func newUUID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // parse keeps numbers as json.Number, so message IDs compare as written.
@@ -486,12 +711,20 @@ func parse(out []byte) []map[string]any {
 }
 
 func find(lines []map[string]any, want map[string]string) map[string]any {
-	for _, l := range lines {
-		if matches(l, want) {
-			return l
-		}
+	if found := all(lines, want); len(found) > 0 {
+		return found[0]
 	}
 	return nil
+}
+
+func all(lines []map[string]any, want map[string]string) []map[string]any {
+	var found []map[string]any
+	for _, l := range lines {
+		if matches(l, want) {
+			found = append(found, l)
+		}
+	}
+	return found
 }
 
 func matches(l map[string]any, want map[string]string) bool {
@@ -507,4 +740,9 @@ func number(l map[string]any, key string) int64 {
 	v, _ := l[key].(json.Number)
 	n, _ := v.Int64()
 	return n
+}
+
+func at(l map[string]any) time.Time {
+	ts, _ := time.Parse(time.RFC3339Nano, fmt.Sprint(l["time"]))
+	return ts
 }

@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
+	enumspb "go.temporal.io/api/enums/v1"
 	enumsspb "go.temporal.io/server/api/enums/v1"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 func TestDetectThenMerge(t *testing.T) {
-	const id = "s2"
+	fresh(t)
+	const id = "dlq-e2e-s2"
 	park(t, id, 1)
 
 	t.Run("S1 detect in dry-run", func(t *testing.T) {
@@ -25,6 +25,7 @@ func TestDetectThenMerge(t *testing.T) {
 		if number(summary, "rows") < 1 {
 			t.Fatalf("plan shows no parked transfer row: %v", summary)
 		}
+		started := time.Now()
 		p := startLane(t, "--mode", "dry-run", "--tick", "1s", "--quiet", "3s")
 		p.waitLog(t, time.Minute, map[string]string{"msg": "plan", "mode": "dry-run", "action": "merge", "task_category": "transfer"})
 		if rows := p.metric(t, `temporal_dlq_rows{task_category="transfer"}`); rows < 1 {
@@ -37,19 +38,19 @@ func TestDetectThenMerge(t *testing.T) {
 		if after := transferQueue(t); after.Count != before.Count || after.Last != before.Last {
 			t.Errorf("the queue changed in dry-run: %+v, then %+v", before, after)
 		}
-		if _, err := latestJob(); status.Code(err) != codes.NotFound {
-			t.Errorf("want no DLQ job after dry-run, got %v", err)
+		if run, err := jobRun(transfer, ""); err == nil && run.GetStartTime().AsTime().After(started) {
+			t.Errorf("a DLQ job started in dry-run: %v", run)
 		}
 	})
 
 	t.Run("S2 merge end to end", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		attempts := workActivities(ctx, id)
+		tasks := workActivities(ctx, id)
 		p := startLane(t, "--mode", "auto", "--tick", "1s", "--quiet", "5s", "--poll", "1s")
 		select {
-		case a := <-attempts:
-			if a != 1 {
+		case task := <-tasks:
+			if a := task.GetAttempt(); a != 1 {
 				t.Errorf("the activity ran at attempt %d, want 1", a)
 			}
 		case <-time.After(3 * time.Minute):
@@ -65,14 +66,13 @@ func TestDetectThenMerge(t *testing.T) {
 			return nil
 		})
 		for result, want := range map[string]bool{"ok": true, "failed": false, "cancelled": false} {
-			n := p.metric(t, fmt.Sprintf(`temporal_dlq_actions_total{action="merge",result="%s"}`, result))
-			if (n > 0) != want {
+			if n := p.actions(t, "merge", result); (n > 0) != want {
 				t.Errorf("merge %s count is %v", result, n)
 			}
 		}
 		cancel()
-		for a := range attempts {
-			t.Errorf("the activity ran again, attempt %d", a)
+		for task := range tasks {
+			t.Errorf("the activity ran again, attempt %d", task.GetAttempt())
 		}
 	})
 }
@@ -81,7 +81,8 @@ func TestDetectThenMerge(t *testing.T) {
 // as its max, the same max the lane plans: the lane must wait it out, never
 // cancel it.
 func TestPersonsDefaultMaxMergeIsWaitedOut(t *testing.T) {
-	const id, rows = "r4", 300
+	fresh(t)
+	const id, rows = "dlq-e2e-s14", 300
 	park(t, id, rows)
 	q := transferQueue(t)
 	mustCompose(t, "exec", "-T", "admin-tools", "tdbg", "--address", "frontend:7233",
@@ -112,11 +113,64 @@ func TestPersonsDefaultMaxMergeIsWaitedOut(t *testing.T) {
 		t.Errorf("the person's job ended %s at %d, want completed at %d", job.GetOperationState(), job.GetLastProcessedMessageId(), q.Last)
 	}
 	for _, result := range []string{"ok", "failed", "cancelled"} {
-		if n := p.metric(t, fmt.Sprintf(`temporal_dlq_actions_total{action="merge",result="%s"}`, result)); n != 0 {
+		if n := p.actions(t, "merge", result); n != 0 {
 			t.Errorf("the lane counted merge %s %v times", result, n)
 		}
 	}
 	if left := transferQueue(t).Count; left != 0 {
 		t.Errorf("%d rows left in the transfer DLQ", left)
+	}
+}
+
+// TestKillDuringJob is scenario 12: the lane is killed while its job runs, and
+// a new one starts at once.
+func TestKillDuringJob(t *testing.T) {
+	fresh(t)
+	const id, activities = "dlq-e2e-s12", 300
+	park(t, id, activities)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tasks := workActivities(ctx, id)
+	flags := laneFlags("--quiet", "2s", "--batch-size", "1")
+	after := time.Now()
+	killed := startLane(t, flags...)
+	job := waitJob(t, transfer, after)
+	time.Sleep(2 * time.Second)
+	killed.kill()
+
+	p := startLane(t, flags...)
+	p.waitLog(t, time.Minute, map[string]string{"msg": "hold", "task_category": "transfer", "reason": "quiet"})
+	p.waitLog(t, time.Minute, map[string]string{"msg": "hold", "task_category": "transfer", "reason": "job"})
+	if got := waitClosed(t, transfer, job.GetExecution().GetRunId()); got != enumspb.WORKFLOW_EXECUTION_STATUS_COMPLETED {
+		t.Errorf("the surviving job ended %s, want completed", got)
+	}
+
+	ran := map[string]int{}
+	for settle := time.After(5 * time.Minute); len(ran) < activities; {
+		select {
+		case task := <-tasks:
+			ran[task.GetActivityId()]++
+		case <-settle:
+			t.Fatalf("%d of %d activities ran", len(ran), activities)
+		}
+	}
+	for settle := time.After(10 * time.Second); settle != nil; {
+		select {
+		case task := <-tasks:
+			ran[task.GetActivityId()]++
+		case <-settle:
+			settle = nil
+		}
+	}
+	for activity, n := range ran {
+		if n > 1 {
+			t.Errorf("activity %s ran %d times", activity, n)
+		}
+	}
+	if q := transferQueue(t); q.Count != 0 {
+		t.Errorf("%d rows left", q.Count)
+	}
+	if run, _ := jobRun(transfer, ""); run.GetExecution().GetRunId() != job.GetExecution().GetRunId() {
+		t.Error("a second job ran on the queue; the surviving one covered every row")
 	}
 }
