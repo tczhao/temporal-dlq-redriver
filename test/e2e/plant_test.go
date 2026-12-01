@@ -143,7 +143,7 @@ func insert(t *testing.T, queue string, first int64, payloads [][]byte) {
 	var b strings.Builder
 	client := []string{"postgres", "psql", "-U", "temporal", "-d", "temporal", "-v", "ON_ERROR_STOP=1", "-q"}
 	if cassandra {
-		client = []string{"cassandra", "cqlsh", "-k", "temporal", "-f", "/dev/stdin"}
+		client = []string{"cassandra", "sh", "-c", "cat > /tmp/plant.cql && cqlsh -k temporal -f /tmp/plant.cql"}
 		fmt.Fprintf(&b, "INSERT INTO queues (queue_type, queue_name, metadata_payload, metadata_encoding, version) VALUES (%d, '%s', %s, '%s', 0) IF NOT EXISTS;\n", historyDLQ, queue, literal(meta), enc)
 	} else {
 		fmt.Fprintf(&b, "INSERT INTO queues (queue_type, queue_name, metadata_payload, metadata_encoding) VALUES (%d, '%s', %s, '%s') ON CONFLICT DO NOTHING;\n", historyDLQ, queue, literal(meta), enc)
