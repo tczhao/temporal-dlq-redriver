@@ -1,0 +1,37 @@
+# Cassandra for persistence, Postgres for visibility: layered on compose.yaml
+# with COMPOSE_FILE=compose.yaml:compose.cassandra.yaml.
+
+x-cassandra: &cassandra
+  environment:
+    TEMPORAL_SERVER_CONFIG_FILE_PATH: /etc/temporal/server-cassandra.yaml
+  volumes:
+    - ./server-cassandra.yaml:/etc/temporal/server-cassandra.yaml:ro
+  depends_on:
+    cassandra-schema:
+      condition: service_completed_successfully
+
+services:
+  cassandra:
+    image: cassandra:4.1.11@sha256:dad4cd7ee4281df4e96944a1faebfebd2e50ee19a9f0a1d42ac0bb17c820dd74
+    environment:
+      MAX_HEAP_SIZE: 1G
+      HEAP_NEWSIZE: 200M
+    healthcheck:
+      test: ["CMD", "cqlsh", "-e", "describe keyspaces"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+
+  cassandra-schema:
+    image: temporalio/admin-tools:1.30.8@sha256:22d417fd0d541da6b18486912a546b3203f516f0bf9f8b2f27611506fca2507c
+    depends_on:
+      cassandra:
+        condition: service_healthy
+    volumes:
+      - ./schema-cassandra.sh:/schema-cassandra.sh:ro
+    command: ["sh", "/schema-cassandra.sh"]
+
+  frontend: *cassandra
+  history: *cassandra
+  matching: *cassandra
+  worker: *cassandra
