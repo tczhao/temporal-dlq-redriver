@@ -92,9 +92,8 @@ func setup(m *testing.M) (int, error) {
 }
 
 // healthy wants every ring populated and history serving, the lane's own
-// guards, and the worker answering DescribeDLQJob's query, which the lane's
-// pre-check needs. Right after matching restarts that query fails
-// FailedPrecondition until the worker's pollers reach the new matching.
+// guards; the worker polling the DLQ job's task queues; and the worker
+// answering DescribeDLQJob's query, which the lane's pre-check needs.
 func healthy() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -113,8 +112,38 @@ func healthy() error {
 		return errors.New("history is not serving")
 	}
 	cluster, transfer = c.Name, lane.QueueName(lane.Transfer, c.Name)
+	if err := polled(); err != nil {
+		return err
+	}
 	if _, err := latestJob(); status.Code(err) != codes.NotFound {
 		return err
+	}
+	return nil
+}
+
+// polled wants the worker service polling the DLQ job's task queues on the
+// matching that serves them now. A restarted matching joins its ring before it
+// accepts connections, and at 3 attempts a job's task added in that gap parks
+// in milliseconds; its query also fails FailedPrecondition until the pollers
+// arrive.
+func polled() error {
+	for queue, kind := range map[string]enumspb.TaskQueueType{
+		"default-worker-tq":            enumspb.TASK_QUEUE_TYPE_WORKFLOW,
+		"temporal-sys-dlq-activity-tq": enumspb.TASK_QUEUE_TYPE_ACTIVITY,
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		resp, err := frontend.DescribeTaskQueue(ctx, &workflowservice.DescribeTaskQueueRequest{
+			Namespace:     systemNamespace,
+			TaskQueue:     taskQueue(queue),
+			TaskQueueType: kind,
+		})
+		cancel()
+		if err == nil && len(resp.GetPollers()) == 0 {
+			err = fmt.Errorf("no worker polls %s", queue)
+		}
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -463,7 +492,8 @@ func completeWorkflow() *commandpb.Command {
 }
 
 // workActivities completes every activity task on queue until ctx ends, and
-// sends each task it completed.
+// then sends it. Completing first matters: a task held while the test is not
+// reading would time out and run again at the next attempt.
 func workActivities(ctx context.Context, queue string) <-chan *workflowservice.PollActivityTaskQueueResponse {
 	tasks := make(chan *workflowservice.PollActivityTaskQueueResponse, 16)
 	go func() {
@@ -477,12 +507,12 @@ func workActivities(ctx context.Context, queue string) <-chan *workflowservice.P
 			if len(task.GetTaskToken()) == 0 {
 				continue
 			}
-			tasks <- task
 			_, _ = frontend.RespondActivityTaskCompleted(ctx, &workflowservice.RespondActivityTaskCompletedRequest{
 				Namespace: namespace,
 				TaskToken: task.GetTaskToken(),
 				Identity:  identity,
 			})
+			tasks <- task
 		}
 	}()
 	return tasks

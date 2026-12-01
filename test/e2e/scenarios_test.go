@@ -145,11 +145,11 @@ func TestKillDuringJob(t *testing.T) {
 		t.Errorf("the surviving job ended %s, want completed", got)
 	}
 
-	ran := map[string]int{}
+	ran := map[string][]int32{}
 	for settle := time.After(5 * time.Minute); len(ran) < activities; {
 		select {
 		case task := <-tasks:
-			ran[task.GetActivityId()]++
+			ran[task.GetActivityId()] = append(ran[task.GetActivityId()], task.GetAttempt())
 		case <-settle:
 			t.Fatalf("%d of %d activities ran", len(ran), activities)
 		}
@@ -157,14 +157,14 @@ func TestKillDuringJob(t *testing.T) {
 	for settle := time.After(10 * time.Second); settle != nil; {
 		select {
 		case task := <-tasks:
-			ran[task.GetActivityId()]++
+			ran[task.GetActivityId()] = append(ran[task.GetActivityId()], task.GetAttempt())
 		case <-settle:
 			settle = nil
 		}
 	}
-	for activity, n := range ran {
-		if n > 1 {
-			t.Errorf("activity %s ran %d times", activity, n)
+	for activity, attempts := range ran {
+		if len(attempts) > 1 {
+			t.Errorf("activity %s ran at attempts %v", activity, attempts)
 		}
 	}
 	if q := transferQueue(t); q.Count != 0 {
