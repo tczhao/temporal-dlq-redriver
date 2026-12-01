@@ -74,6 +74,7 @@ The repo ships an image, `ghcr.io/tczhao/temporal-dlq-redriver`, built from `Doc
 | `mode` | `dry-run` | `--mode` |
 | `address`, `insecure`, `tls.serverName` | none | `--address`, `--insecure`, `--tls-server-name` |
 | `secretName` | none | An existing Secret, mounted read-only at `/etc/temporal-dlq-redriver` |
+| `imagePullSecrets` | none | Names of existing docker-registry Secrets, for pulling the image from a private registry |
 | `tls.ca`, `tls.cert`, `tls.key`, `tokenFile` | none | File names in that Secret, passed as `--tls-ca`, `--tls-cert`, `--tls-key`, `--token-file` |
 | `extraArgs` | none | Any other flag, after the ones above |
 | `metricsPort` | 9090 | `--metrics-addr` and the Service port |

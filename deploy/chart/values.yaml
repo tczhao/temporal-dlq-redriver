@@ -3,6 +3,8 @@ image:
   # Empty means the chart's appVersion.
   tag: ""
   digest: ""
+# Names of existing docker-registry Secrets, for a private registry.
+imagePullSecrets: []
 
 mode: dry-run
 
