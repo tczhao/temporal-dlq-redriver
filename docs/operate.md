@@ -241,7 +241,7 @@ A person, with their own access, never from the lane. The lane needs no pause: i
 | No IDs | scenario 11 runs in every scenario: each lane, `plan` and `drain` process is checked at exit, its output and its last `/metrics` scrape, against every namespace, workflow and run ID the test used |
 | Driver | `go test -tags e2e ./test/e2e`. Postgres runs every scenario; Cassandra runs S1, S2 and the planted-row scenarios S7, S8, S10 and S13 |
 | Cadence | unit tests on every PR; e2e on push to `tdd/e2e`, nightly, on dispatch and before release |
-| Wall time | measured on GitHub runners: about 18 min on Postgres (17 of them tests) and 10 min on Cassandra (7 of them tests); scenario 10 alone waits out the 5 min `NotBefore` after a foreign job |
+| Wall time | measured on GitHub runners: about 19 min on Postgres (18 of them tests) and 10 min on Cassandra (7 of them tests); scenario 10 alone waits out the 5 min `NotBefore` after a foreign job |
 
 ### Parking on purpose
 
@@ -338,7 +338,7 @@ Chart: `helm template` renders one replica, Recreate, `automountServiceAccountTo
 | Series per cluster | about 30 lane series plus up to tens of admin-error series and about 45 Go runtime and process series |
 | Log volume | one line per change, a few KB a day |
 | Resources | about 20m CPU and 64Mi memory requested |
-| e2e wall time | about 18 min on Postgres and 10 min on Cassandra (measured) |
+| e2e wall time | about 19 min on Postgres and 10 min on Cassandra (measured) |
 
 ## Open, to settle in e2e
 
