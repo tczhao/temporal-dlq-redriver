@@ -108,12 +108,13 @@ func TestNewParksHoldMerges(t *testing.T) {
 }
 
 // TestMatchingDownHoldsActions is scenario 5, G3: with no matching, neither a
-// merge nor a refresh.
+// merge nor a refresh. The quiet window outlasts history's reconnect backoff
+// to the restarted matching (up to 10 s), so no job's task parks after it.
 func TestMatchingDownHoldsActions(t *testing.T) {
 	fresh(t)
 	s := seed(t)
 	merged := row{run: newUUID()}
-	p := startLane(t, laneFlags()...)
+	p := startLane(t, laneFlags("--quiet", "20s")...)
 	s.plant(t, lane.Transfer, merged)
 	p.waitLog(t, time.Minute, map[string]string{"msg": "action", "action": "merge", "task_category": "transfer", "result": "ok"})
 
@@ -124,7 +125,7 @@ func TestMatchingDownHoldsActions(t *testing.T) {
 	for _, c := range []string{"transfer", "visibility"} {
 		p.waitLog(t, time.Minute, map[string]string{"msg": "hold", "task_category": c, "reason": "matching"})
 	}
-	time.Sleep(15 * time.Second)
+	time.Sleep(30 * time.Second)
 	for _, result := range []string{"ok", "failed", "gone"} {
 		if n := p.actions(t, "refresh", result); n != 0 {
 			t.Errorf("%v refreshes %s while matching was down", n, result)

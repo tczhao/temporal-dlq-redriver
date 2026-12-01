@@ -27,6 +27,7 @@ import (
 	commandpb "go.temporal.io/api/command/v1"
 	commonpb "go.temporal.io/api/common/v1"
 	enumspb "go.temporal.io/api/enums/v1"
+	querypb "go.temporal.io/api/query/v1"
 	taskqueuepb "go.temporal.io/api/taskqueue/v1"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/api/workflowservice/v1"
@@ -122,10 +123,8 @@ func healthy() error {
 }
 
 // polled wants the worker service polling the DLQ job's task queues on the
-// matching that serves them now. A restarted matching joins its ring before it
-// accepts connections, and at 3 attempts a job's task added in that gap parks
-// in milliseconds; its query also fails FailedPrecondition until the pollers
-// arrive.
+// matching that serves them now; until it does, a job's query fails
+// FailedPrecondition.
 func polled() error {
 	for queue, kind := range map[string]enumspb.TaskQueueType{
 		"default-worker-tq":            enumspb.TASK_QUEUE_TYPE_WORKFLOW,
@@ -305,6 +304,27 @@ func park(t *testing.T, id string, activities int) {
 	})
 	mustCompose(t, "start", "matching")
 	eventually(t, 2*time.Minute, healthy)
+	eventually(t, time.Minute, func() error { return reachable(id) })
+}
+
+// reachable says history's own connection to a restarted matching works
+// again. Until gRPC's reconnect backoff (up to 10 s) runs out, history fails
+// every call to matching at once, and at 3 attempts a task it sends parks in
+// milliseconds. A query on the parked workflow goes from history to matching,
+// and matching, which has never seen its queue polled, answers
+// FailedPrecondition a second before the deadline.
+func reachable(id string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := frontend.QueryWorkflow(ctx, &workflowservice.QueryWorkflowRequest{
+		Namespace: namespace,
+		Execution: &commonpb.WorkflowExecution{WorkflowId: id},
+		Query:     &querypb.WorkflowQuery{QueryType: "e2e"},
+	})
+	if status.Code(err) == codes.FailedPrecondition {
+		return nil
+	}
+	return fmt.Errorf("history to matching: %v", err)
 }
 
 func parked(id string) (int, error) {
