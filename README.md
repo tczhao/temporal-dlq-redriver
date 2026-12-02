@@ -30,7 +30,7 @@ Tested against Temporal server v1.30.x on Postgres and Cassandra.
 Helm, from the chart in this repo's registry:
 
 ```sh
-helm install dlq oci://ghcr.io/tczhao/charts/temporal-dlq-redriver --version 0.1.0 \
+helm install dlq oci://ghcr.io/tczhao/charts/temporal-dlq-redriver --version 0.1.1 \
   --set address=temporal-frontend.temporal:7233 \
   --set secretName=temporal-dlq-tls --set tls.ca=ca.crt --set tls.cert=tls.crt --set tls.key=tls.key
 ```
@@ -40,7 +40,7 @@ It starts in dry-run. Read its plan in the logs, then `--set mode=auto`.
 Container, against a local dev server without TLS:
 
 ```sh
-docker run --rm ghcr.io/tczhao/temporal-dlq-redriver:v0.1.0 plan --address host.docker.internal:7233 --insecure
+docker run --rm ghcr.io/tczhao/temporal-dlq-redriver:v0.1.1 plan --address host.docker.internal:7233 --insecure
 ```
 
 Binary: download `temporal-dlq-redriver-<os>-<arch>` from [Releases](../../releases) and check it against `checksums.txt`.
