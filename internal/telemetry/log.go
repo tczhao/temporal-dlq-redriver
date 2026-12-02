@@ -10,7 +10,7 @@ var allowed = map[string]bool{
 	"task_category": true, "task_type": true, "min_id": true, "max_id": true, "front_id": true, "message_id": true,
 	"rows": true, "age": true, "method": true, "code": true, "action": true, "result": true, "reason": true, "mode": true,
 	"queue": true, "in_scope": true,
-	"through": true, "jobs": true, "cleanup_jobs": true, "next_check": true,
+	"through": true, "jobs": true, "cleanup_jobs": true, "next_check": true, "merged": true,
 }
 
 func NewLogger(w io.Writer) *slog.Logger {

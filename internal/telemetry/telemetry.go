@@ -45,6 +45,7 @@ type Telemetry struct {
 	failures      map[failure]int
 	lastCode      map[string]codes.Code
 	logged        map[string]bool
+	jobs          map[string]lane.Progress
 }
 
 // New takes the configured mode, which info{mode} reports even while the
@@ -57,6 +58,7 @@ func New(log *slog.Logger, mode, version string) *Telemetry {
 		actions:  map[outcome]int{},
 		failures: map[failure]int{},
 		lastCode: map[string]codes.Code{},
+		jobs:     map[string]lane.Progress{},
 	}
 }
 
@@ -95,8 +97,20 @@ func sizes(r lane.Report) (map[string]int64, map[string]float64) {
 	return rows, ages
 }
 
-// Progress takes our running job's last DescribeDLQJob answer.
-func (t *Telemetry) Progress(p lane.Progress) {}
+// Progress takes our job's last DescribeDLQJob answer and logs a line when
+// its rows or merged count change; an empty Progress drops the gauges to 0.
+func (t *Telemetry) Progress(p lane.Progress) {
+	c := categories[p.Category]
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.jobs[c] == p {
+		return
+	}
+	t.jobs[c] = p
+	if p.Rows > 0 {
+		t.log.Info("job progress", "task_category", c, "merged", p.Merged, "rows", p.Rows)
+	}
+}
 
 // AdminCall takes every admin call's code, OK included, so an error is logged
 // once per change rather than once per call.

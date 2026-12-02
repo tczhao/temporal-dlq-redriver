@@ -54,7 +54,7 @@ func (w *Writer) DescribeDLQJob(ctx context.Context, token []byte) (lane.Job, er
 	if err != nil {
 		return lane.Job{}, err
 	}
-	return lane.Job{State: jobState(resp.GetOperationState()), StartTime: resp.GetStartTime().AsTime()}, nil
+	return lane.Job{State: jobState(resp.GetOperationState()), StartTime: resp.GetStartTime().AsTime(), Merged: resp.GetMessagesProcessed()}, nil
 }
 
 func jobState(s enumsspb.DLQOperationState) lane.JobState {

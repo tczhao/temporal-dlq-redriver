@@ -65,6 +65,8 @@ The pre-check needs the worker service for its query, which G4 already requires.
 
 Poll `DescribeDLQJob(token)` every 5 s (`--poll`) and read the guards every 30 s. The deadline is 5 min (`--job-deadline`) after the later of the job's StartTime and our first successful Describe. This is a blocking wait inside one action, not a second tick rate. Skew between the lane's clock and the server's shifts the deadline by the skew, which is small next to 5 min.
 
+Each successful Describe also reports progress: the job's rows and the rows the server has merged so far (`messages_processed`, updated after each batch of 25). Telemetry shows them as the `job_rows` and `job_merged_rows` gauges and a `job progress` log line; both clear when the job ends, whatever its outcome.
+
 | State | Outcome |
 |---|---|
 | No successful Describe within 5 min of our call | No cancel: `failed`, `NotBefore = +5 min` |

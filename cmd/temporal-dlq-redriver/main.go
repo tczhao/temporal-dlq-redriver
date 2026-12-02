@@ -191,7 +191,7 @@ func validate(command string, c config) error {
 }
 
 func plan(ctx context.Context, r lane.Reader, c config, tel *telemetry.Telemetry, clock lane.Clock) error {
-	l, err := newLane(ctx, r, nil, c, clock)
+	l, err := newLane(ctx, r, nil, c, tel, clock)
 	if err != nil {
 		return err
 	}
@@ -205,7 +205,7 @@ func plan(ctx context.Context, r lane.Reader, c config, tel *telemetry.Telemetry
 }
 
 func run(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telemetry.Telemetry, clock lane.Clock) error {
-	l, err := newLane(ctx, r, w, c, clock)
+	l, err := newLane(ctx, r, w, c, tel, clock)
 	if err != nil {
 		return err
 	}
@@ -224,7 +224,7 @@ func run(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telem
 
 // drain prints the plan without a Writer, and drains with one.
 func drain(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telemetry.Telemetry, clock lane.Clock) error {
-	o, err := options(ctx, r, c, clock)
+	o, err := options(ctx, r, c, tel, clock)
 	if err != nil {
 		return err
 	}
@@ -245,8 +245,8 @@ func drain(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *tel
 	return nil
 }
 
-func newLane(ctx context.Context, r lane.Reader, w lane.Writer, c config, clock lane.Clock) (*lane.Lane, error) {
-	o, err := options(ctx, r, c, clock)
+func newLane(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telemetry.Telemetry, clock lane.Clock) (*lane.Lane, error) {
+	o, err := options(ctx, r, c, tel, clock)
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +255,7 @@ func newLane(ctx context.Context, r lane.Reader, w lane.Writer, c config, clock 
 
 // options reads DescribeCluster first: the cluster name decides which queues
 // are in scope.
-func options(ctx context.Context, r lane.Reader, c config, clock lane.Clock) (lane.Options, error) {
+func options(ctx context.Context, r lane.Reader, c config, tel *telemetry.Telemetry, clock lane.Clock) (lane.Options, error) {
 	cluster, err := r.DescribeCluster(ctx)
 	if err != nil {
 		return lane.Options{}, err
@@ -266,6 +266,7 @@ func options(ctx context.Context, r lane.Reader, c config, clock lane.Clock) (la
 		AllowUntested: c.allowUntested,
 		Config:        c.lane,
 		Clock:         clock,
+		Progress:      tel.Progress,
 	}, nil
 }
 
