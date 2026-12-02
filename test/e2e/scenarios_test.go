@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -31,8 +32,12 @@ func TestDetectThenMerge(t *testing.T) {
 		if rows := p.metric(t, `temporal_dlq_rows{task_category="transfer"}`); rows < 1 {
 			t.Errorf("temporal_dlq_rows for transfer is %v", rows)
 		}
-		if info := p.metric(t, `temporal_dlq_info{mode="dry-run",version="dev",server_version="1.30.8"}`); info != 1 {
-			t.Errorf("temporal_dlq_info is %v", info)
+		body, err := p.scrape()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !regexp.MustCompile(`(?m)^temporal_dlq_info\{mode="dry-run",version="[^"]+",server_version="1\.30\.8"\} 1$`).Match(body) {
+			t.Errorf("no temporal_dlq_info for dry-run on 1.30.8 in\n%s", body)
 		}
 		p.stop(t)
 		if after := transferQueue(t); after.Count != before.Count || after.Last != before.Last {

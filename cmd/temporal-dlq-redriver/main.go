@@ -27,7 +27,8 @@ import (
 var version = "dev"
 
 // buildVersion prefers the release's ldflags version, then the module version
-// that go install records at a tag.
+// Go records: the tag for go install, or a commit-based version for a build
+// from a git checkout.
 func buildVersion(ldflags string, info *debug.BuildInfo) string {
 	if ldflags != "dev" || info == nil || !strings.HasPrefix(info.Main.Version, "v") {
 		return ldflags

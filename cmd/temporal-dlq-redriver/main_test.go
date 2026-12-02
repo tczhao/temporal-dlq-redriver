@@ -360,6 +360,7 @@ func TestTheVersionComesFromTheReleaseThenTheModule(t *testing.T) {
 	}{
 		{"a release build", "v0.1.2", module("(devel)"), "v0.1.2"},
 		{"go install at a tag", "dev", module("v0.1.2"), "v0.1.2"},
+		{"a build from a checkout", "dev", module("v0.0.0-20261202073310-5f5f7ae761ac+dirty"), "v0.0.0-20261202073310-5f5f7ae761ac+dirty"},
 		{"a build without a module version", "dev", module("(devel)"), "dev"},
 		{"no build info", "dev", nil, "dev"},
 	} {
