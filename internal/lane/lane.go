@@ -39,6 +39,7 @@ const (
 type Job struct {
 	State     JobState
 	StartTime time.Time
+	Merged    int64
 }
 
 type Category int

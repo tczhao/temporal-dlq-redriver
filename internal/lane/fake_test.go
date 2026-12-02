@@ -61,6 +61,7 @@ type job struct {
 	jobPlan
 	queue     *dlq
 	max       int64
+	rows      int64
 	start     time.Time
 	cancelled bool
 }
@@ -75,6 +76,18 @@ func (j *job) state(t time.Time) lane.JobState {
 		return lane.JobFailed
 	}
 	return lane.JobCompleted
+}
+
+// merged is the rows the server reports done: all of them once the job
+// completed, else in proportion to its age.
+func (j *job) merged(t time.Time) int64 {
+	switch {
+	case j.state(t) == lane.JobCompleted:
+		return j.rows
+	case j.runs == 0:
+		return 0
+	}
+	return min(j.rows, j.rows*int64(t.Sub(j.start))/int64(j.runs))
 }
 
 // fake is one cluster's DLQ behind the lane's Reader and Writer. A completed
@@ -256,7 +269,9 @@ func (f *fake) MergeDLQTasks(_ context.Context, c lane.Category, cluster string,
 	if len(f.jobs) > 0 {
 		plan, f.jobs = f.jobs[0], f.jobs[1:]
 	}
-	f.job = &job{jobPlan: plan, queue: f.queue(c), max: maxID, start: f.clock.t}
+	q := f.queue(c)
+	n := int64(len(slices.DeleteFunc(slices.Clone(q.rows), func(r lane.Row) bool { return r.ID > maxID })))
+	f.job = &job{jobPlan: plan, queue: q, max: maxID, rows: n, start: f.clock.t}
 	return []byte("job"), nil
 }
 
@@ -268,7 +283,7 @@ func (f *fake) DescribeDLQJob(_ context.Context, token []byte) (lane.Job, error)
 	if j.describes != nil && !j.describes(f.clock.t.Sub(j.start)) {
 		return lane.Job{}, status.Error(codes.Unavailable, "")
 	}
-	return lane.Job{State: j.state(f.clock.t), StartTime: j.start}, nil
+	return lane.Job{State: j.state(f.clock.t), StartTime: j.start, Merged: j.merged(f.clock.t)}, nil
 }
 
 func (f *fake) CancelDLQJob(_ context.Context, token []byte, _ string) (bool, error) {

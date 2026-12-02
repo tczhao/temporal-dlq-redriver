@@ -95,6 +95,9 @@ func sizes(r lane.Report) (map[string]int64, map[string]float64) {
 	return rows, ages
 }
 
+// Progress takes our running job's last DescribeDLQJob answer.
+func (t *Telemetry) Progress(p lane.Progress) {}
+
 // AdminCall takes every admin call's code, OK included, so an error is logged
 // once per change rather than once per call.
 func (t *Telemetry) AdminCall(method string, code codes.Code) {

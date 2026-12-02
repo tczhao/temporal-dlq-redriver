@@ -71,7 +71,7 @@ func lines(t *testing.T, b *bytes.Buffer) []string {
 	return ls
 }
 
-// operate.md:101-112: the eight metrics, their types and closed label sets, and "`info{mode}` is the configured mode, even while the version gate forces dry-run"; operate.md:108: admin errors by "the nine allowlisted" methods and gRPC codes; operate.md:294, test 3: "A cleared escalation or hold drops its gauge to 0 rather than going stale".
+// operate.md:101-112: the ten metrics, their types and closed label sets, and "`info{mode}` is the configured mode, even while the version gate forces dry-run"; operate.md:108: admin errors by "the nine allowlisted" methods and gRPC codes; operate.md:294, test 3: "A cleared escalation or hold drops its gauge to 0 rather than going stale".
 func TestMetricsShowTheLatestReport(t *testing.T) {
 	tel := telemetry.New(telemetry.NewLogger(io.Discard), "auto", "v0.4.0")
 	tel.Publish(lane.Report{
@@ -137,6 +137,14 @@ temporal_dlq_holds{reason="read"} 0
 temporal_dlq_holds{reason="history"} 0
 temporal_dlq_holds{reason="matching"} 0
 temporal_dlq_holds{reason="worker"} 0
+# TYPE temporal_dlq_job_rows gauge
+temporal_dlq_job_rows{task_category="transfer"} 0
+temporal_dlq_job_rows{task_category="timer"} 0
+temporal_dlq_job_rows{task_category="visibility"} 0
+# TYPE temporal_dlq_job_merged_rows gauge
+temporal_dlq_job_merged_rows{task_category="transfer"} 0
+temporal_dlq_job_merged_rows{task_category="timer"} 0
+temporal_dlq_job_merged_rows{task_category="visibility"} 0
 # TYPE temporal_dlq_actions_total counter
 temporal_dlq_actions_total{action="merge",result="ok"} 1
 temporal_dlq_actions_total{action="merge",result="failed"} 0
@@ -359,5 +367,47 @@ func TestInfoEscapesItsLabelValues(t *testing.T) {
 	want := `temporal_dlq_info{mode="auto",version="v0.4.0",server_version="1.31.0 \"rc\\1\"\n"} 1` + "\n"
 	if got := scrape(t, tel); !strings.HasSuffix(got, want) {
 		t.Errorf("/metrics =\n%s\nwant it to end with\n%s", got, want)
+	}
+}
+
+// A running job shows as its rows and the rows merged so far; a progress line
+// is logged only when those change, and both gauges drop to 0 once it ends.
+func TestJobProgressShowsWhileTheJobRuns(t *testing.T) {
+	var out bytes.Buffer
+	tel := telemetry.New(telemetry.NewLogger(&out), "auto", "v0.4.0")
+	tel.Progress(lane.Progress{Category: lane.Transfer, Rows: 500})
+	tel.Progress(lane.Progress{Category: lane.Transfer, Rows: 500})
+	tel.Progress(lane.Progress{Category: lane.Transfer, Rows: 500, Merged: 125})
+
+	want := []string{
+		`{"level":"INFO","msg":"job progress","task_category":"transfer","merged":0,"rows":500}`,
+		`{"level":"INFO","msg":"job progress","task_category":"transfer","merged":125,"rows":500}`,
+	}
+	if got := lines(t, &out); !slices.Equal(got, want) {
+		t.Errorf("lines =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	running := scrape(t, tel)
+	for _, s := range []string{
+		`temporal_dlq_job_rows{task_category="transfer"} 500`,
+		`temporal_dlq_job_merged_rows{task_category="transfer"} 125`,
+		`temporal_dlq_job_rows{task_category="timer"} 0`,
+	} {
+		if !strings.Contains(running, s+"\n") {
+			t.Errorf("/metrics while the job runs has no %s", s)
+		}
+	}
+
+	tel.Progress(lane.Progress{Category: lane.Transfer})
+	if got := lines(t, &out); len(got) != 0 {
+		t.Errorf("the job ending logged %q, want nothing", got)
+	}
+	ended := scrape(t, tel)
+	for _, s := range []string{
+		`temporal_dlq_job_rows{task_category="transfer"} 0`,
+		`temporal_dlq_job_merged_rows{task_category="transfer"} 0`,
+	} {
+		if !strings.Contains(ended, s+"\n") {
+			t.Errorf("/metrics after the job has no %s", s)
+		}
 	}
 }

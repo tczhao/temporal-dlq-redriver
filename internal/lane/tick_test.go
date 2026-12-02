@@ -662,3 +662,44 @@ func TestQueueNameIsTheServers(t *testing.T) {
 		}
 	}
 }
+
+// A merge job's progress is each DescribeDLQJob answer while it runs: the
+// rows planned and the rows the server reports merged. An empty Progress
+// follows once the job ends, whatever its outcome.
+func TestAJobReportsItsProgressUntilItEnds(t *testing.T) {
+	f := newFake(queued(lane.Transfer, rows(1, 600, activity, freshAge)))
+	var got []lane.Progress
+	o := options(f)
+	o.Progress = func(p lane.Progress) { got = append(got, p) }
+
+	afterQuiet(t, lane.New(f, f, o), f)
+	want := []lane.Progress{
+		{Category: lane.Transfer, Rows: 500, Merged: 208},
+		{Category: lane.Transfer, Rows: 500, Merged: 416},
+		{Category: lane.Transfer, Rows: 500, Merged: 500},
+		{Category: lane.Transfer},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("progress = %+v, want %+v", got, want)
+	}
+}
+
+func TestACancelledJobClearsItsProgress(t *testing.T) {
+	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
+	f.jobs = []jobPlan{{}}
+	var got []lane.Progress
+	o := options(f)
+	o.Progress = func(p lane.Progress) { got = append(got, p) }
+
+	if r := afterQuiet(t, lane.New(f, f, o), f); r.Result != lane.ResultCancelled {
+		t.Fatalf("result = %q, want cancelled at the deadline", r.Result)
+	}
+	if len(got) < 2 || got[len(got)-1] != (lane.Progress{Category: lane.Transfer}) {
+		t.Fatalf("progress = %+v, want running answers, then an empty Progress", got)
+	}
+	for _, p := range got[:len(got)-1] {
+		if p != (lane.Progress{Category: lane.Transfer, Rows: 10}) {
+			t.Errorf("running progress %+v, want 10 rows, none merged", p)
+		}
+	}
+}
