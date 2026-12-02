@@ -53,7 +53,20 @@ Binary: download `temporal-dlq-redriver-<os>-<arch>` from [Releases](../../relea
 | `run --address HOST:PORT --mode auto` | The loop. Without `--mode auto` it only plans |
 | `drain --address HOST:PORT --category 1 --through ID --write` | Clears a backlog by hand. Without `--write` it prints the plan. Categories: 1 transfer, 2 timer, 4 visibility |
 
-TLS is verified by default (`--tls-ca`, `--tls-cert`, `--tls-key`, `--token-file`); `--insecure` allows plaintext. Metrics are on `:9090/metrics`, with example alert rules in [deploy/alerts](deploy/alerts). Every flag and the full design: [PLAN.md](PLAN.md) and [docs/](docs/).
+Output is JSON lines. A first `plan` on a cluster with a fresh transfer backlog and an old timer backlog looks like this (fields trimmed):
+
+```
+{"level":"INFO","msg":"queue","task_category":"transfer","in_scope":true,"rows":120,"age":"2h10m0s"}
+{"level":"INFO","msg":"queue","task_category":"timer","in_scope":true,"rows":98,"age":"1650h0m0s"}
+{"level":"INFO","msg":"hold","task_category":"transfer","reason":"quiet"}
+{"level":"WARN","msg":"escalation","task_category":"timer","reason":"old","rows":98}
+```
+
+The transfer rows wait for the quiet window, then `run --mode auto` merges them; the timer rows are past the 6 h cutoff and left for a person.
+
+TLS is verified by default (`--tls-ca`, `--tls-cert`, `--tls-key`, `--token-file`); `--insecure` allows plaintext. Metrics are on `:9090/metrics`, with example alert rules in [deploy/alerts](deploy/alerts). Every flag, runbook and design decision: [docs/](docs/README.md).
+
+Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).
 
 ## License
 
