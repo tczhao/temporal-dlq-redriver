@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,8 +26,13 @@ import (
 // version is set at release with -ldflags "-X main.version=vX.Y.Z".
 var version = "dev"
 
+// buildVersion prefers the release's ldflags version, then the module version
+// that go install records at a tag.
 func buildVersion(ldflags string, info *debug.BuildInfo) string {
-	return ldflags
+	if ldflags != "dev" || info == nil || !strings.HasPrefix(info.Main.Version, "v") {
+		return ldflags
+	}
+	return info.Main.Version
 }
 
 type config struct {
@@ -75,7 +81,8 @@ func cli(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	case "drain":
 		mode = "drain"
 	}
-	tel := telemetry.New(telemetry.NewLogger(stdout), mode, version)
+	info, _ := debug.ReadBuildInfo()
+	tel := telemetry.New(telemetry.NewLogger(stdout), mode, buildVersion(version, info))
 	cc, err := admin.Dial(c.admin, grpc.WithChainUnaryInterceptor(count(tel)))
 	if err != nil {
 		return err
