@@ -37,6 +37,7 @@ func (t *Telemetry) exposition() string {
 	defer t.mu.Unlock()
 	var b strings.Builder
 	t.writeQueues(&b)
+	t.writeJobs(&b)
 	t.writeActions(&b)
 	family(&b, "temporal_dlq_last_probe_timestamp_seconds", "gauge")
 	sample(&b, "temporal_dlq_last_probe_timestamp_seconds", seconds(t.probedAt))
@@ -61,6 +62,17 @@ func (t *Telemetry) writeQueues(b *strings.Builder) {
 	family(b, "temporal_dlq_holds", "gauge")
 	for _, r := range holdReasons {
 		sample(b, "temporal_dlq_holds", one(t.held[r]), "reason", string(r))
+	}
+}
+
+func (t *Telemetry) writeJobs(b *strings.Builder) {
+	family(b, "temporal_dlq_job_rows", "gauge")
+	for _, c := range taskCategories[:3] {
+		sample(b, "temporal_dlq_job_rows", float64(t.jobs[c].Rows), "task_category", c)
+	}
+	family(b, "temporal_dlq_job_merged_rows", "gauge")
+	for _, c := range taskCategories[:3] {
+		sample(b, "temporal_dlq_job_merged_rows", float64(t.jobs[c].Merged), "task_category", c)
 	}
 }
 

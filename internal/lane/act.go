@@ -37,7 +37,7 @@ func (l *Lane) act(ctx context.Context, in Input, a Action) Result {
 
 func (l *Lane) merge(ctx context.Context, in Input, a Action) Result {
 	q := l.queue(a.Category)
-	o := l.job(ctx, q, a.Max)
+	o := l.job(ctx, q, a)
 	now := l.now()
 	switch {
 	case o.result == ResultOK:
@@ -55,7 +55,7 @@ func (l *Lane) merge(ctx context.Context, in Input, a Action) Result {
 	return o.result
 }
 
-func (l *Lane) job(ctx context.Context, q *Queue, maxID int64) outcome {
+func (l *Lane) job(ctx context.Context, q *Queue, a Action) outcome {
 	latest, err := l.w.DescribeLatestJob(ctx, q.Name)
 	switch {
 	case l.deny(err):
@@ -65,17 +65,18 @@ func (l *Lane) job(ctx context.Context, q *Queue, maxID int64) outcome {
 	case err != nil && status.Code(err) != codes.NotFound:
 		return outcome{pause: true}
 	}
-	token, err := l.w.MergeDLQTasks(ctx, q.Category, l.o.Cluster, maxID)
+	token, err := l.w.MergeDLQTasks(ctx, q.Category, l.o.Cluster, a.Max)
 	switch {
 	case l.deny(err):
 		return outcome{}
 	case err != nil:
 		return outcome{result: ResultFailed, counts: true}
 	}
-	return l.wait(ctx, token, q.Name, maxID)
+	return l.wait(ctx, token, q.Name, a)
 }
 
-func (l *Lane) wait(ctx context.Context, token []byte, queue string, maxID int64) outcome {
+func (l *Lane) wait(ctx context.Context, token []byte, queue string, a Action) outcome {
+	defer l.progress(Progress{Category: a.Category})
 	called := l.now()
 	guarded := called
 	var deadline time.Time
@@ -89,11 +90,11 @@ func (l *Lane) wait(ctx context.Context, token []byte, queue string, maxID int64
 			guarded = now
 			l.readGuards(ctx)
 			if !l.guards.History.OK {
-				return l.cancel(ctx, token, queue, maxID, false)
+				return l.cancel(ctx, token, queue, a.Max, false)
 			}
 		}
 		if !deadline.IsZero() && !now.Before(deadline) {
-			return l.cancel(ctx, token, queue, maxID, true)
+			return l.cancel(ctx, token, queue, a.Max, true)
 		}
 		job, err := l.w.DescribeDLQJob(ctx, token)
 		l.deny(err)
@@ -105,9 +106,16 @@ func (l *Lane) wait(ctx context.Context, token []byte, queue string, maxID int64
 		case deadline.IsZero():
 			deadline = later(job.StartTime, now).Add(l.o.Config.JobDeadline)
 		}
+		l.progress(Progress{Category: a.Category, Rows: a.Rows, Merged: job.Merged})
 		if job.State != JobRunning {
 			return ended(job.State)
 		}
+	}
+}
+
+func (l *Lane) progress(p Progress) {
+	if l.o.Progress != nil {
+		l.o.Progress(p)
 	}
 }
 

@@ -129,18 +129,20 @@ Prometheus `/metrics` on port 9090 (`--metrics-addr`, default `:9090`).
 | `temporal_dlq_oldest_age_seconds` | gauge | `task_category` |
 | `temporal_dlq_escalated_rows` | gauge | `reason`: old, repeat, merge-failed, odd |
 | `temporal_dlq_holds` | gauge, 1 or 0 | `reason`: version, access, job, quiet, read, history, matching, worker |
+| `temporal_dlq_job_rows` | gauge | `task_category`: transfer, timer, visibility |
+| `temporal_dlq_job_merged_rows` | gauge | `task_category`: transfer, timer, visibility |
 | `temporal_dlq_actions_total` | counter | `action`: merge, refresh; `result`: ok, failed, cancelled, gone |
 | `temporal_dlq_admin_errors_total` | counter | `method`: the nine allowlisted; `code`: gRPC codes |
 | `temporal_dlq_last_probe_timestamp_seconds` | gauge | |
 | `temporal_dlq_info` | gauge, 1 | `mode`, `version`, `server_version` |
 
-`result` has the four values in the table: only a merge ends `cancelled`, and only a refresh ends `gone` (NotFound: the run no longer exists). `holds` is 1 for a reason while any queue has that hold. `info{mode}` is the configured mode, even while the version gate forces dry-run. `task_category` takes the server's own names (transfer, timer, visibility) plus `other` for every out-of-scope queue, so alert 1 can join the lane's rows with the server's `dlq_writes` for the in-scope categories. `oldest_age_seconds` is the cached front's age. `escalated_rows` counts the rows of queues blocked at the front, by the front's reason. Every label comes from a closed set; `info` carries the two version strings, one value each. No namespace, workflow, run or message ID is ever a label.
+`result` has the four values in the table: only a merge ends `cancelled`, and only a refresh ends `gone` (NotFound: the run no longer exists). `holds` is 1 for a reason while any queue has that hold. `info{mode}` is the configured mode, even while the version gate forces dry-run. `task_category` takes the server's own names (transfer, timer, visibility) plus `other` for every out-of-scope queue, so alert 1 can join the lane's rows with the server's `dlq_writes` for the in-scope categories. `oldest_age_seconds` is the cached front's age. `escalated_rows` counts the rows of queues blocked at the front, by the front's reason. `job_rows` is the size of our running merge job and `job_merged_rows` the rows the server reports merged so far, updated after each batch; both are 0 when no job runs, and their difference is what is left. Every label comes from a closed set; `info` carries the two version strings, one value each. No namespace, workflow, run or message ID is ever a label.
 
 NotFound is an answer, not an error, for DescribeDLQJob (no job yet), GetNamespace (a deleted namespace) and RefreshWorkflowTasks (the run is gone): `admin_errors_total` and the `admin error` log line skip it for those three.
 
 ### Logs
 
-JSON to stdout. The logger keeps an allowlist of fields (time, level, msg, queue, in_scope, task_category, task_type, min_id, max_id, front_id, message_id, rows, age, method, code, action, result, reason, mode, through, jobs, cleanup_jobs, next_check) and drops anything else. Server errors are logged as method and code only. Volume: one line per change, a few KB a day.
+JSON to stdout. The logger keeps an allowlist of fields (time, level, msg, queue, in_scope, task_category, task_type, min_id, max_id, front_id, message_id, rows, age, method, code, action, result, reason, mode, through, jobs, cleanup_jobs, next_check, merged) and drops anything else. Server errors are logged as method and code only. Volume: one line per change, a few KB a day. While our merge job runs, a `job progress` line (task_category, merged, rows) is logged each time the merged count changes, about 20 for a 500-row job; it is how `drain`, which serves no `/metrics`, shows progress.
 
 ## Example alerts
 
