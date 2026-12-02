@@ -45,6 +45,12 @@ docker run --rm ghcr.io/tczhao/temporal-dlq-redriver:v0.1.1 plan --address host.
 
 Binary: download `temporal-dlq-redriver-<os>-<arch>` from [Releases](../../releases) and check it against `checksums.txt`.
 
+Go 1.26.11 or later:
+
+```sh
+go install github.com/tczhao/temporal-dlq-redriver/cmd/temporal-dlq-redriver@v0.1.1
+```
+
 ## Use
 
 | Command | What it does |
