@@ -1,6 +1,6 @@
 # operate
 
-Drill-down of components 5 to 8 in [PLAN.md](../PLAN.md): connection and configuration, deploy, telemetry, example alerts, runbooks and the e2e harness. Server facts are from Temporal v1.30.4 source, paths relative to `go.temporal.io/server@v1.30.4`.
+Drill-down of components 5 to 8 in [plan.md](plan.md): connection and configuration, deploy, telemetry, example alerts, runbooks and the e2e harness. Server facts are from Temporal v1.30.4 source, paths relative to `go.temporal.io/server@v1.30.4`.
 
 ## TL;DR
 

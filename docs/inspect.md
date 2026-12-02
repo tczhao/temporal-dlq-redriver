@@ -1,6 +1,6 @@
 # inspect
 
-Drill-down of the read half of `internal/lane` (component 2 in [PLAN.md](../PLAN.md)): reading the DLQ, row age, cost rules and scope. Server facts are from Temporal v1.30.4 source, paths relative to `go.temporal.io/server@v1.30.4`.
+Drill-down of the read half of `internal/lane` (component 2 in [plan.md](plan.md)): reading the DLQ, row age, cost rules and scope. Server facts are from Temporal v1.30.4 source, paths relative to `go.temporal.io/server@v1.30.4`.
 
 ## TL;DR
 
@@ -72,7 +72,7 @@ Every tick the lane makes one ListQueues call; it reads one front row and its na
 - **How.** `ListQueues` returns names only. The server names a queue `<category>_<source>_<target>_<hash>`, the hash being the first 8 characters of base64(sha256(sha256(source) + sha256(target))) (`common/persistence/history_task_queue_manager.go:228-248`). The lane builds that name for each in-scope category and compares exactly; a fixture test pins the format. It never splits names on `_`: cluster names may contain it, which is why the hash exists (`history_task_queue_manager.go:19-21`).
 - **Everything else** (replication, cross-cluster, outbound (7), unknown categories, a name that matches nothing) is reported in `temporal_dlq_rows` and escalated `odd`. It is never read and never merged.
 - **The DLQ key** for MergeDLQTasks is `{category, source: cluster_name, target: cluster_name}`, the same key.
-- **Passive namespaces** in a multi-cluster setup: whether their parked tasks merge the same way is unverified ([PLAN.md](../PLAN.md#open)).
+- **Passive namespaces** in a multi-cluster setup: whether their parked tasks merge the same way is unverified ([plan.md](plan.md#open)).
 
 ## Security
 

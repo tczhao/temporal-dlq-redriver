@@ -1,6 +1,6 @@
 # flow
 
-End-to-end flow for [PLAN.md](../PLAN.md): one tick, the state kept in memory, lifecycles, invariants, failure modes, restart and the admin client. Components: [inspect.md](inspect.md) (read), [policy.md](policy.md) (decide), [execute.md](execute.md) (act), [operate.md](operate.md).
+End-to-end flow for [plan.md](plan.md): one tick, the state kept in memory, lifecycles, invariants, failure modes, restart and the admin client. Components: [inspect.md](inspect.md) (read), [policy.md](policy.md) (decide), [execute.md](execute.md) (act), [operate.md](operate.md).
 
 Server facts are from Temporal v1.30.4 source, paths relative to `go.temporal.io/server@v1.30.4`. SDK paths are `go.temporal.io/sdk@v1.38.0`, the version that server pins. The lane pins v1.30.8; re-checking the cited paths there is part of the e2e run.
 

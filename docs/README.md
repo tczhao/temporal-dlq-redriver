@@ -17,7 +17,7 @@
 
 | Topic | Read |
 |---|---|
-| The whole design on one page | [PLAN.md](../PLAN.md) |
+| The whole design on one page | [plan.md](plan.md) |
 | One tick, state, invariants, failure modes | [flow.md](flow.md) |
 | How it reads the DLQ | [inspect.md](inspect.md) |
 | How it decides: the walk, guards, repeats | [policy.md](policy.md) |

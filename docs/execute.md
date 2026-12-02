@@ -1,6 +1,6 @@
 # execute
 
-Drill-down of the act half of `internal/lane` and the `drain` subcommand (component 4 in [PLAN.md](../PLAN.md)): merge, refresh, drain, outcomes and restart. Takes the plan from [policy.md](policy.md). Server facts are from Temporal v1.30.4 source, paths relative to `go.temporal.io/server@v1.30.4` unless marked SDK (`go.temporal.io/sdk@v1.38.0`, the version that server pins).
+Drill-down of the act half of `internal/lane` and the `drain` subcommand (component 4 in [plan.md](plan.md)): merge, refresh, drain, outcomes and restart. Takes the plan from [policy.md](policy.md). Server facts are from Temporal v1.30.4 source, paths relative to `go.temporal.io/server@v1.30.4` unless marked SDK (`go.temporal.io/sdk@v1.38.0`, the version that server pins).
 
 ## TL;DR
 

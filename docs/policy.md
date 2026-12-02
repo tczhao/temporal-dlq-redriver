@@ -1,6 +1,6 @@
 # policy
 
-Drill-down of `Decide` in `internal/lane` (component 3 in [PLAN.md](../PLAN.md)): the walk, guards, age exemptions, repeats, escalations and holds. Inputs come from [inspect.md](inspect.md); the plan goes to [execute.md](execute.md). Server facts are from Temporal v1.30.4 source, paths relative to `go.temporal.io/server@v1.30.4`.
+Drill-down of `Decide` in `internal/lane` (component 3 in [plan.md](plan.md)): the walk, guards, age exemptions, repeats, escalations and holds. Inputs come from [inspect.md](inspect.md); the plan goes to [execute.md](execute.md). Server facts are from Temporal v1.30.4 source, paths relative to `go.temporal.io/server@v1.30.4`.
 
 ## TL;DR
 
