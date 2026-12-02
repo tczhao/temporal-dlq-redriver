@@ -463,3 +463,22 @@ func TestMergeSendsTheConfiguredBatchSize(t *testing.T) {
 		t.Errorf("BatchSize = %d, want 40", got)
 	}
 }
+
+func TestDescribeDLQJobGivesTheRowsMergedSoFar(t *testing.T) {
+	f := &fake{replies: map[string]proto.Message{
+		adminservice.AdminService_DescribeDLQJob_FullMethodName: &adminservice.DescribeDLQJobResponse{
+			OperationType:          enumsspb.DLQ_OPERATION_TYPE_MERGE,
+			OperationState:         enumsspb.DLQ_OPERATION_STATE_RUNNING,
+			MaxMessageId:           1700,
+			LastProcessedMessageId: 1324,
+			MessagesProcessed:      125,
+		},
+	}}
+	job, err := admin.NewWriter(start(t, f), 25).DescribeDLQJob(t.Context(), jobToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Merged != 125 {
+		t.Errorf("merged = %d, want the server's 125 messages processed", job.Merged)
+	}
+}

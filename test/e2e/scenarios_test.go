@@ -65,6 +65,17 @@ func TestDetectThenMerge(t *testing.T) {
 		eventually(t, time.Minute, func() error { return completed(id) })
 		p.waitLog(t, time.Minute, map[string]string{"msg": "action", "action": "merge", "task_category": "transfer", "result": "ok"})
 		eventually(t, time.Minute, func() error {
+			for _, l := range all(parse(p.output()), map[string]string{"msg": "job progress", "task_category": "transfer"}) {
+				if fmt.Sprint(l["merged"]) == fmt.Sprint(l["rows"]) {
+					return nil
+				}
+			}
+			return errors.New("no job progress line with every row merged")
+		})
+		if n := p.metric(t, `temporal_dlq_job_rows{task_category="transfer"}`); n != 0 {
+			t.Errorf("temporal_dlq_job_rows for transfer is %v after the job, want 0", n)
+		}
+		eventually(t, time.Minute, func() error {
 			if q := transferQueue(t); q.Count != 0 {
 				return fmt.Errorf("%d rows left in the transfer DLQ", q.Count)
 			}

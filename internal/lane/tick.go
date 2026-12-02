@@ -29,6 +29,16 @@ type Options struct {
 	AllowUntested bool
 	Config        Config
 	Clock         Clock
+	Progress      func(Progress)
+}
+
+// Progress is our merge job as its last DescribeDLQJob answered: the rows
+// planned and the rows the server has merged so far. Rows is 0 once no job
+// runs.
+type Progress struct {
+	Category Category
+	Rows     int
+	Merged   int64
 }
 
 type Result string
