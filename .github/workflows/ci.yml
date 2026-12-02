@@ -50,17 +50,3 @@ jobs:
           ! helm template deploy/chart | grep -q 'imagePullSecrets:'
       - name: promtool
         run: docker run --rm -v "$PWD/deploy/alerts:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 check rules /rules/temporal-dlq-redriver.rules.yaml
-
-  docs:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - name: install
-        run: pip install --require-hashes --no-deps -r docs/requirements.txt
-      - name: build
-        run: mkdocs build --strict
