@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -23,6 +24,10 @@ import (
 
 // version is set at release with -ldflags "-X main.version=vX.Y.Z".
 var version = "dev"
+
+func buildVersion(ldflags string, info *debug.BuildInfo) string {
+	return ldflags
+}
 
 type config struct {
 	admin         admin.Options

@@ -7,6 +7,7 @@ import (
 	"io"
 	"reflect"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -343,6 +344,27 @@ func TestTheLoopKeepsItsCadenceWithoutOverlapAndStopsWhenCancelled(t *testing.T)
 	for i := 1; i < len(starts); i++ {
 		if starts[i] < ends[i-1] {
 			t.Errorf("tick %d started at %v, before tick %d ended at %v", i+1, starts[i], i, ends[i-1])
+		}
+	}
+}
+
+func TestTheVersionComesFromTheReleaseThenTheModule(t *testing.T) {
+	module := func(v string) *debug.BuildInfo {
+		return &debug.BuildInfo{Main: debug.Module{Path: "github.com/tczhao/temporal-dlq-redriver", Version: v}}
+	}
+	for _, tc := range []struct {
+		name    string
+		ldflags string
+		info    *debug.BuildInfo
+		want    string
+	}{
+		{"a release build", "v0.1.2", module("(devel)"), "v0.1.2"},
+		{"go install at a tag", "dev", module("v0.1.2"), "v0.1.2"},
+		{"a build without a module version", "dev", module("(devel)"), "dev"},
+		{"no build info", "dev", nil, "dev"},
+	} {
+		if got := buildVersion(tc.ldflags, tc.info); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }
