@@ -11,6 +11,7 @@ var allowed = map[string]bool{
 	"rows": true, "age": true, "method": true, "code": true, "action": true, "result": true, "reason": true, "mode": true,
 	"queue": true, "in_scope": true,
 	"through": true, "jobs": true, "cleanup_jobs": true, "next_check": true, "merged": true,
+	"version": true, "server_version": true,
 }
 
 func NewLogger(w io.Writer) *slog.Logger {

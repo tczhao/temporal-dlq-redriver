@@ -302,6 +302,7 @@ func TestPlanPrintsThePlanAndNeverWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
+		connected,
 		`{"level":"INFO","msg":"queue","queue":"1_active_active_B8jqXXpO","task_category":"transfer","in_scope":true,"rows":10,"age":"1h0m0s"}`,
 		`{"level":"INFO","msg":"queue","queue":"2_active_active_B8jqXXpO","task_category":"timer","in_scope":true,"rows":5,"age":"7h0m0s"}`,
 		`{"level":"INFO","msg":"queue","queue":"7_active_active_B8jqXXpO","task_category":"other","in_scope":false,"rows":2}`,

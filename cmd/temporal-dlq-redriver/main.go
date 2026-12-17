@@ -196,6 +196,7 @@ func plan(ctx context.Context, r lane.Reader, c config, tel *telemetry.Telemetry
 		return err
 	}
 	report := l.Tick(ctx)
+	tel.Connected(report)
 	if report.ProbedAt.IsZero() {
 		return errors.New("plan: ListQueues failed")
 	}
@@ -219,6 +220,7 @@ func run(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telem
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 	var l *lane.Lane
+	summarized := false
 	loop(ctx, clock, c.lane.Tick, func(ctx context.Context) {
 		if l == nil {
 			started, err := newLane(ctx, r, w, c, tel, clock)
@@ -227,7 +229,13 @@ func run(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telem
 			}
 			l = started
 		}
-		tel.Publish(l.Tick(ctx))
+		report := l.Tick(ctx)
+		tel.Connected(report)
+		if !summarized && !report.ProbedAt.IsZero() {
+			tel.Summarize(report)
+			summarized = true
+		}
+		tel.Publish(report)
 	})
 	return nil
 }

@@ -53,13 +53,15 @@ const (
 // Report is one tick for telemetry: Plan is the last Decide of the tick, and
 // Result is empty unless an action ran to an outcome. ProbedAt is when
 // ListQueues answered; when it failed, ProbedAt is zero and only
-// ServerVersion is set.
+// ServerVersion and Untested are set. Untested says the version gate holds
+// every write.
 type Report struct {
 	Plan          Plan
 	Result        Result
 	ProbedAt      time.Time
 	Queues        []Queue
 	ServerVersion string
+	Untested      bool
 }
 
 type Lane struct {
@@ -98,7 +100,7 @@ func (l *Lane) Tick(ctx context.Context) Report {
 	maps.DeleteFunc(l.repeat, func(_ RunKey, e RepeatEntry) bool { return now.Sub(e.At) >= l.o.Config.RepeatWindow })
 	listed, ok := l.list(ctx)
 	if !ok {
-		return Report{ServerVersion: l.version}
+		return Report{ServerVersion: l.version, Untested: !l.versionOK()}
 	}
 	probed := l.now()
 	l.reconcile(listed)
@@ -118,7 +120,7 @@ func (l *Lane) Tick(ctx context.Context) Report {
 		plan = Decide(l.input())
 	}
 	result := l.act(ctx, l.input(), plan.Action)
-	return Report{Plan: plan, Result: result, ProbedAt: probed, Queues: l.queues, ServerVersion: l.version}
+	return Report{Plan: plan, Result: result, ProbedAt: probed, Queues: l.queues, ServerVersion: l.version, Untested: !l.versionOK()}
 }
 
 func (l *Lane) now() time.Time {
@@ -132,12 +134,16 @@ func (l *Lane) input() Input {
 		Queues:     l.queues,
 		Repeat:     l.repeat,
 		Guards:     l.guards,
-		VersionOK:  supported(l.version) || l.o.AllowUntested,
+		VersionOK:  l.versionOK(),
 		LastDenied: l.denied,
 		Drain:      l.drain != 0,
 		Through:    l.through,
 		Config:     l.o.Config,
 	}
+}
+
+func (l *Lane) versionOK() bool {
+	return supported(l.version) || l.o.AllowUntested
 }
 
 func supported(serverVersion string) bool {
