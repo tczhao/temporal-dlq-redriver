@@ -321,6 +321,18 @@ Not expected to change: it is a security default.
 
 **Would change if** a restart bug appears that only a deterministic kill reproduces.
 
+### O5. Alert 5 leaves out the lane's own cleanup pacing
+
+| Option | Cost |
+|---|---|
+| **Cleanup pacing holds `pace`, a reason of its own, and alert 5 leaves it out (chosen)** | One more `reason` value on `temporal_dlq_holds`; alert 5 no longer sees cleanup pacing |
+| Keep `job` for cleanup pacing, and have alert 5 skip a hold while the lane has merged in the last 10 min | `temporal_dlq_holds` and `temporal_dlq_actions_total` don't name the queue, so a queue stuck behind a foreign job goes unalerted while another queue merges |
+| Keep `job` and document the page | A known false positive: alert 5 pages about an hour into every cleanup backlog in auto |
+
+In auto a cleanup backlog drains at about 1,100 rows an hour, for hours, and its hold reads 1 between merges and 0 on each merge tick (`internal/lane/act.go:52-54`): the shape that alert 5's 10 min max bridges for a foreign job, while the lane acts as designed. Owner decision, 17 Dec 2026.
+
+**Would change if** `temporal_dlq_holds` and `temporal_dlq_actions_total` gain a `task_category` label, so a rule can tell a queue that merges from one that is stuck.
+
 ## Tests, in TDD order
 
 Telemetry, through the public publish function:

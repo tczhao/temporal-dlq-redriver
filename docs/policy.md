@@ -92,7 +92,7 @@ A timer queue that mixes cleanup rows with an old user timer stops at that user 
 
 **Cleanup pacing.** When `[Min, Max]` holds `DELETE_HISTORY_EVENT` rows, the job stops before the 101st of them, `Cleanup` is set, and the queue holds `pace` for 5 min after the job (`PaceUntil`, `--cleanup-pause`), whatever its outcome. Merged cleanup timers are past due, so the server re-stamps them to now and they all fire at once (`service/history/shard/task_key_generator.go:76-94`); each is a full retention delete.
 
-Owner decision, 17 Dec 2026: `pace` is a hold of its own, not `job`. In auto a cleanup backlog drains at this pace for hours, and the gauge reads 0 on each merge tick and 1 between: the shape of a wait for a foreign job. As `job`, alert 5 would page about an hour into every cleanup backlog while the lane acts as designed. Alert 5 leaves `pace` out ([operate.md](operate.md#example-alerts)); drain sleeps it out like `job`.
+Owner decision, 17 Dec 2026: `pace` is a hold of its own, not `job`. In auto a cleanup backlog drains at this pace for hours, and the gauge reads 0 on each merge tick and 1 between: the shape of a wait for a foreign job. As `job`, alert 5 would page about an hour into every cleanup backlog while the lane acts as designed. Alert 5 leaves `pace` out; the options and the cost are in [operate.md](operate.md#o5-alert-5-leaves-out-the-lanes-own-cleanup-pacing). Drain sleeps it out like `job`.
 
 ### Freshness
 
