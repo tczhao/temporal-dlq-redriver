@@ -4,27 +4,27 @@ Drill-down of `Decide` in `internal/lane` (component 3 in [plan.md](plan.md)): t
 
 ## TL;DR
 
-`Decide` is a pure function over every in-scope queue: it walks a queue's rows from min in ID order and stops before the first row that is odd (a namespace that no longer exists included), from a run that parked again after our refresh, or old and not exempt; it merges what comes before, refreshes a run that parked again in transfer or timer after our merge, and escalates when it stops at the front. Visibility rows, timer cleanup rows and runs we refreshed merge at any age, in auto too. It returns at most one action, plus escalations and holds per queue. Lane actions need history SERVING, matching (and for merges the worker service) present in the ring, the queue quiet 10 min, and no bad guard reading or slow `Reader` call in those 10 min.
+`Decide` is a pure function over every in-scope queue: it walks a queue's rows from min in ID order and stops before the first row that is odd (a namespace that no longer exists included), from a run that parked again after our refresh, or old and not exempt; it merges what comes before, refreshes a run that parked again in transfer or timer after our merge, and escalates when it stops at the front. Visibility rows, timer cleanup rows and runs we refreshed merge at any age, in auto too. It returns at most one action, plus escalations and holds per queue. Lane actions need history SERVING, matching (and for merges the worker service) present in the ring, the queue quiet 10 min, the lane up 10 min, and no bad guard reading or slow `Reader` call in those 10 min.
 
 ## Input and output
 
 ```
 Input
   Now
-  Queues  per queue: Category, InScope, Min, Last, Count, LastMovedAt, Failures, FailedMax, NotBefore, ReadFailures
+  Queues  per queue: Category, InScope, Min, Last, Count, LastMovedAt, Failures, FailedMax, NotBefore, PaceUntil, ReadFailures
           Rows [] {ID, Type, Run, VisibilityTime, Odd}     the cached front, or the range read this tick
   Repeat  run -> {Kind: merged | refreshed | refresh-failed, At, Last[category], OldestDue}
   Guards  History, Matching, Worker: ok | bad | unknown, with ReadAt; LastBad per guard; LastSlowRead
-  Lane    VersionOK, AccessDenied, Mode (lane | drain), Through (drain)
+  Lane    Started, VersionOK, LastDenied, Mode (lane | drain), Through (drain)
   Config  Cutoff 6h, Quiet 10m, JobRows 500, CleanupRows 100, RepeatWindow 24h, Tick 30s
 
 Output
   Action       at most one: Merge {Category, Max, Rows, Cleanup} | Refresh {Category, Run} | Candidate {Category}
   Escalations  per queue: {Reason: old | repeat | merge-failed | odd, Rows}
-  Holds        per queue, every reason that applies: version | access | job | quiet | read | history | matching | worker
+  Holds        per queue, every reason that applies: version | access | job | pace | quiet | startup | read | history | matching | worker
 ```
 
-`Decide` reads no clock and does no I/O; "now" is an input. It ignores dry-run: it always plans as if auto, and act decides whether to run it, so dry-run output is exactly what auto would do. An escalation is reported even while a hold applies. `LastSlowRead` is the last `Reader` call that failed or took over 1 s; a GetDLQTasks failure is the exception and counts in that queue's `ReadFailures` instead.
+`Decide` reads no clock and does no I/O; "now" is an input. It ignores dry-run: it always plans as if auto, and act decides whether to run it, so dry-run output is exactly what auto would do. An escalation is reported even while a hold applies. `LastSlowRead` is the last `Reader` call that failed or took over 1 s; a GetDLQTasks failure, or a GetNamespace failure for a row it returned, is the exception and counts in that queue's `ReadFailures` instead.
 
 ### Which queue acts
 
@@ -67,15 +67,17 @@ Then:
 | Hold | When | Applies to |
 |---|---|---|
 | `version` | the server version is outside the tested range, or unknown | every write |
-| `access` | a write was denied since start | every write |
-| `job` | `Now < NotBefore`: a foreign job is being waited out, or a cleanup job just ended | merges and refreshes in that queue |
+| `access` | a write was denied in the last 10 min, in drain too | every write |
+| `job` | `Now < NotBefore`: a foreign or unconfirmed job is being waited out | merges and refreshes in that queue |
+| `pace` | `Now < PaceUntil`: a cleanup job ended less than 5 min (`--cleanup-pause`) ago | merges and refreshes in that queue |
 | `quiet` | `Now - LastMovedAt < Quiet` | lane actions in that queue |
-| `read` | the queue's last GetDLQTasks failed, or `Count > 0` with no rows read | that queue |
+| `startup` | `Now - Started < Quiet`: the lane has not yet watched the guards for a full quiet window | lane actions in that queue |
+| `read` | the queue's last read failed (GetDLQTasks, or GetNamespace for a row it returned), or `Count > 0` with no rows read | that queue |
 | `history` | G1 bad or unknown now; for lane actions also any bad or unknown G1 reading, or a `LastSlowRead`, in the last 10 min | every action |
 | `matching` | G3 bad or unknown now; for lane actions also within the last 10 min | every merge and refresh |
 | `worker` | G4 bad or unknown now; for lane actions also within the last 10 min | every merge |
 
-A guard with no reading for 2 ticks (`Now - ReadAt >= 2 × Tick`) is unknown. `drain` (a person) skips the cutoff, the quiet window and the 10 min stability, but not G1, G3, G4, `job`, `read`, odd rows or the cleanup cap: the person decided what, not whether the cluster can take it.
+A guard with no reading for 2 ticks (`Now - ReadAt >= 2 × Tick`) is unknown. `drain` (a person) skips the cutoff, the quiet window, `startup` and the 10 min stability, but not G1, G3, G4, `job`, `pace`, `read`, odd rows or the cleanup cap: the person decided what, not whether the cluster can take it.
 
 ## Age exemptions
 
@@ -89,7 +91,9 @@ Owner decision, 30 Nov 2026: these merge at any age in auto too.
 
 A timer queue that mixes cleanup rows with an old user timer stops at that user timer.
 
-**Cleanup pacing.** When `[Min, Max]` holds `DELETE_HISTORY_EVENT` rows, the job stops before the 101st of them, `Cleanup` is set, and the queue gets `NotBefore = +5 min` after the job, whatever its outcome. Merged cleanup timers are past due, so the server re-stamps them to now and they all fire at once (`service/history/shard/task_key_generator.go:76-94`); each is a full retention delete.
+**Cleanup pacing.** When `[Min, Max]` holds `DELETE_HISTORY_EVENT` rows, the job stops before the 101st of them, `Cleanup` is set, and the queue holds `pace` for 5 min after the job (`PaceUntil`, `--cleanup-pause`), whatever its outcome. Merged cleanup timers are past due, so the server re-stamps them to now and they all fire at once (`service/history/shard/task_key_generator.go:76-94`); each is a full retention delete.
+
+Owner decision, 17 Dec 2026: `pace` is a hold of its own, not `job`. In auto a cleanup backlog drains at this pace for hours, and the gauge reads 0 on each merge tick and 1 between: the shape of a wait for a foreign job. As `job`, alert 5 would page about an hour into every cleanup backlog while the lane acts as designed. Alert 5 leaves `pace` out; the options and the cost are in [operate.md](operate.md#o5-alert-5-leaves-out-the-lanes-own-cleanup-pacing). Drain sleeps it out like `job`.
 
 ### Freshness
 
@@ -130,7 +134,7 @@ So at the default attempts, outages from about 76 min to about 5 h 45 min heal o
 
 An error, a timeout, a missing ring, or no reading for 2 ticks counts as unknown, and unknown holds like bad.
 
-**Stability.** One reading is a moment. A lane action needs no bad or unknown reading of the guards it uses, and no `Reader` call that failed or took over 1 s, within the last 10 min. A GetDLQTasks failure holds only its queue (`read`). DescribeDLQJob is a `Writer` call, and its workflow query does not count toward the 1 s rule. Person drains use the current reading. Guards are read every tick while any front is fresh or exempt, so the window holds real readings, and every 30 s during a job wait ([inspect.md](inspect.md#cost-rules)). After a start, the start time counts as the last bad reading.
+**Stability.** One reading is a moment. A lane action needs no bad or unknown reading of the guards it uses, and no `Reader` call that failed or took over 1 s, within the last 10 min. A GetDLQTasks failure, or a GetNamespace failure for a row it returned, holds only its queue (`read`). DescribeDLQJob is a `Writer` call, and its workflow query does not count toward the 1 s rule. Person drains use the current reading. Guards are read every tick while any front is fresh or exempt, so the window holds real readings, and every 30 s during a job wait ([inspect.md](inspect.md#cost-rules)). After a start the guards are unread, not bad: a guard hold means a bad, missing or recent bad reading. The 10 min the lane has not yet watched are the `startup` hold ([P10](#p10-a-start-holds-startup-not-the-guards)).
 
 ### What DescribeCluster answers
 
@@ -166,7 +170,7 @@ It helps for the slow-database cause and does not see the matching cause.
 | `merge-failed` | queue | Two failed or cancelled jobs in a row (a cancel on a bad G1 reading doesn't count), reported with the queue's row count. Clears when min passes the failed job's max | check the worker service, and look for rows of a deleted namespace |
 | `odd` | queue front, or the whole queue | Undecodable row, unknown task type, a namespace that no longer exists, a queue unreadable 3 times in a row at one min, or a queue out of scope (replication, cross-cluster, outbound, unknown category) | read with tdbg |
 
-Holds: `version`, `access`, `job`, `quiet`, `read`, `history`, `matching`, `worker` (table in [The walk](#the-walk)).
+Holds: `version`, `access`, `job`, `pace`, `quiet`, `startup`, `read`, `history`, `matching`, `worker` (table in [The walk](#the-walk)).
 
 Escalations and holds are recomputed every tick and never stored. An escalation clears itself when its rows leave the DLQ.
 
@@ -269,6 +273,26 @@ Parks stop within one back-off step (3 min) of recovery. **Would change if** e2e
 
 Recomputed each tick from what was read. No "snooze": an escalation alerts until its rows leave the DLQ. **Would change if** people need to park an escalation they've accepted.
 
+### P9. An access denial holds writes for one quiet window
+
+| Option | Cost |
+|---|---|
+| **Hold `access` for one quiet window from the latest denial, then try the next write (chosen 17 Dec 2026)** | While credentials stay bad, one denied write per quiet window. `temporal_dlq_holds{reason="access"}` reads 0 for the tick that tries it, as a `job` hold does every 5 min; alert 5 relies on its 10 min `max_over_time` to bridge that tick, or its 1 h `for` restarts each time a scrape sees the 0 |
+| Hold until restart | A transient denial stops every write until a person restarts the lane |
+| Try again on the next tick | A denied write every 30 s while credentials stay bad |
+
+It reuses `--quiet`, the window that guards and slow reads already hold for, so there is no new flag. **Would change if** an authorizer locks out or pages on repeated denied admin calls; then try less often, or hold until restart again.
+
+### P10. A start holds `startup`, not the guards
+
+| Option | Cost |
+|---|---|
+| **A `startup` hold on lane actions for one quiet window after start; guards start unread (chosen)** | One more hold reason, and one more value in `temporal_dlq_holds{reason}` |
+| Count the start time as every guard's last bad reading | `plan` and a fresh lane report `history`, `matching` and `worker` on a healthy cluster, so a person checks three services that are fine |
+| No startup wait; rely on each queue's quiet window, which also starts at its first ListQueues | The wait holds today, but only through the queue clock: nothing says the guards were never watched, and a change to when the quiet window starts would drop it |
+
+**Would change if** guard readings outlive a restart.
+
 ## Tests, in TDD order
 
 Table tests through the public `Decide`, and through the repeat-map update after an outcome, with literal inputs and no fakes:
@@ -295,9 +319,9 @@ Table tests through the public `Decide`, and through the repeat-map update after
 20. Repeat-map update after a merge `ok`: a run with no live entry gets `{merged, Now, Last of every in-scope queue, OldestDue}`; a run already `refreshed` keeps its entry unchanged.
 21. `Failures = 2` with `Min <= FailedMax`: escalate `merge-failed` with the queue's row count. With min past it: merge.
 22. A refresh candidate in a `merge-failed` queue: no refresh, `merge-failed` reported. Before `NotBefore`: no refresh, hold `job`.
-23. Each hold with its reason: version, access, `NotBefore` (`job`), not quiet, a failed range read (`read`), G1 bad or unknown (`history`), G3 at 0 for a merge and for a refresh (`matching`), G4 at 0 for a merge only (`worker`).
+23. Each hold with its reason: version, access, `NotBefore` (`job`), `PaceUntil` (`pace`), not quiet, started within the quiet window (`startup`), a failed range read (`read`), G1 bad or unknown (`history`), G3 at 0 for a merge and for a refresh (`matching`), G4 at 0 for a merge only (`worker`).
 24. Several holds at once on one queue: every reason is reported.
-25. Stability: a bad guard reading or a `Reader` call over 1 s within 10 min holds a lane action; a drain uses the current reading and skips cutoff and quiet.
+25. Stability: a bad guard reading or a `Reader` call over 1 s within 10 min holds a lane action; a drain uses the current reading and skips cutoff, quiet and `startup`.
 26. `LastSlowRead` this tick, from a range page that took 1.2 s: hold `history`, no action this tick.
 27. A guard read last tick but not this tick: not unknown. No reading for 2 ticks: unknown, held.
 28. A visibility front 30 d old (exempt) and a transfer front 2 h old: the transfer queue is the candidate.
