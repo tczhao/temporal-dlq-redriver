@@ -122,6 +122,9 @@ type Queue struct {
 	Failures     int
 	FailedMax    int64
 	NotBefore    time.Time
+	// PaceUntil is the cleanup pause. It is kept apart from NotBefore so the
+	// lane's own pacing holds pace, which alert 5 leaves out, not job.
+	PaceUntil time.Time
 	// rangeFailed says the failed read to retry is the range read, not the
 	// front read.
 	rangeFailed bool
@@ -221,6 +224,7 @@ const (
 	HoldVersion  HoldReason = "version"
 	HoldAccess   HoldReason = "access"
 	HoldJob      HoldReason = "job"
+	HoldPace     HoldReason = "pace"
 	HoldQuiet    HoldReason = "quiet"
 	HoldRead     HoldReason = "read"
 	HoldHistory  HoldReason = "history"

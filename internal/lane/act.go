@@ -50,7 +50,7 @@ func (l *Lane) merge(ctx context.Context, in Input, a Action) Result {
 		q.NotBefore = now.Add(pause)
 	}
 	if a.Cleanup && o.result != "" {
-		q.NotBefore = later(q.NotBefore, now.Add(l.o.Config.CleanupPause))
+		q.PaceUntil = now.Add(l.o.Config.CleanupPause)
 	}
 	return o.result
 }
