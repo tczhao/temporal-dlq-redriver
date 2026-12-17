@@ -89,8 +89,9 @@ func runDuringOutage(t *testing.T, fails, cancelAfter int) (*outage, error) {
 }
 
 // A lane started while the frontend is unreachable serves /metrics with no
-// good probe, so alert 4 still fires, and asks DescribeCluster again every
-// tick; the tick it answers, the lane starts and probes.
+// good probe, so alert 4 still fires, and no rows, so alert 1 still fires. It
+// asks DescribeCluster again every tick; the tick it answers, the lane starts
+// and probes.
 func TestALaneStartedDuringAFrontendOutageWaitsAndServesMetrics(t *testing.T) {
 	f, err := runDuringOutage(t, 2, 0)
 	if err != nil {
@@ -105,6 +106,9 @@ func TestALaneStartedDuringAFrontendOutageWaitsAndServesMetrics(t *testing.T) {
 	for i, s := range f.scrapes {
 		if !strings.Contains(s, "\ntemporal_dlq_last_probe_timestamp_seconds 0\n") {
 			t.Errorf("/metrics during failure %d:\n%s\nwant it served, with the probe timestamp 0", i+1, s)
+		}
+		if strings.Contains(s, "\ntemporal_dlq_rows{") {
+			t.Errorf("/metrics during failure %d:\n%s\nwant no temporal_dlq_rows sample: a 0 silences alert 1", i+1, s)
 		}
 	}
 	if want := []time.Duration{time.Minute}; !slices.Equal(f.listed, want) {

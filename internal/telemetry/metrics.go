@@ -47,9 +47,13 @@ func (t *Telemetry) exposition() string {
 }
 
 func (t *Telemetry) writeQueues(b *strings.Builder) {
-	family(b, "temporal_dlq_rows", "gauge")
-	for _, c := range taskCategories {
-		sample(b, "temporal_dlq_rows", float64(t.rows[c]), "task_category", c)
+	// Before the first good probe, 0 rows would tell alert 1 every queue is
+	// empty and silence it.
+	if !t.probedAt.IsZero() {
+		family(b, "temporal_dlq_rows", "gauge")
+		for _, c := range taskCategories {
+			sample(b, "temporal_dlq_rows", float64(t.rows[c]), "task_category", c)
+		}
 	}
 	family(b, "temporal_dlq_oldest_age_seconds", "gauge")
 	for _, c := range taskCategories[:3] {
