@@ -186,7 +186,7 @@ func (l *Lane) reconcile(listed []Queue) {
 }
 
 func carry(q, p Queue) Queue {
-	q.Failures, q.FailedMax, q.NotBefore = p.Failures, p.FailedMax, p.NotBefore
+	q.Failures, q.FailedMax, q.NotBefore, q.PaceUntil = p.Failures, p.FailedMax, p.NotBefore, p.PaceUntil
 	if q.Last == p.Last {
 		q.LastMovedAt = p.LastMovedAt
 	}

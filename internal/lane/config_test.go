@@ -33,8 +33,8 @@ func TestTheCleanupPauseFollowsItsFlag(t *testing.T) {
 	l := lane.New(f, f, o)
 
 	afterQuiet(t, l, f)
-	if r := tick(t, l, f, 30*time.Second); !reflect.DeepEqual(r.Plan.Holds, holds(timerQ, lane.HoldJob)) {
-		t.Errorf("30 s after the job: holds %v, want job", r.Plan.Holds)
+	if r := tick(t, l, f, 30*time.Second); !reflect.DeepEqual(r.Plan.Holds, holds(timerQ, lane.HoldPace)) {
+		t.Errorf("30 s after the job: holds %v, want pace", r.Plan.Holds)
 	}
 	tick(t, l, f, 30*time.Second)
 	if n := len(f.seen("MergeDLQTasks")); n != 1 {

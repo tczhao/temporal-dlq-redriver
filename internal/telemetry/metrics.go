@@ -15,7 +15,7 @@ import (
 var (
 	taskCategories    = []string{"transfer", "timer", "visibility", "other"}
 	escalationReasons = []lane.EscalationReason{lane.EscalateOld, lane.EscalateRepeat, lane.EscalateMergeFailed, lane.EscalateOdd}
-	holdReasons       = []lane.HoldReason{lane.HoldVersion, lane.HoldAccess, lane.HoldJob, lane.HoldQuiet, lane.HoldRead, lane.HoldHistory, lane.HoldMatching, lane.HoldWorker}
+	holdReasons       = []lane.HoldReason{lane.HoldVersion, lane.HoldAccess, lane.HoldJob, lane.HoldPace, lane.HoldQuiet, lane.HoldRead, lane.HoldHistory, lane.HoldMatching, lane.HoldWorker}
 	outcomes          = []outcome{
 		{lane.Merge, lane.ResultOK}, {lane.Merge, lane.ResultFailed}, {lane.Merge, lane.ResultCancelled},
 		{lane.Refresh, lane.ResultOK}, {lane.Refresh, lane.ResultFailed}, {lane.Refresh, lane.ResultGone},

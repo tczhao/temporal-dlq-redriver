@@ -151,7 +151,7 @@ func define(fs *flag.FlagSet, c *config) {
 	fs.IntVar(&c.batchSize, "batch-size", 25, "server BatchSize per job")
 	fs.DurationVar(&c.lane.JobDeadline, "job-deadline", 5*time.Minute, "from the later of the job's start and our first successful Describe to CancelDLQJob")
 	fs.IntVar(&c.lane.CleanupRows, "cleanup-rows", 100, "most DELETE_HISTORY_EVENT rows per job")
-	fs.DurationVar(&c.lane.CleanupPause, "cleanup-pause", 5*time.Minute, "NotBefore after a job holding such rows, whatever its outcome")
+	fs.DurationVar(&c.lane.CleanupPause, "cleanup-pause", 5*time.Minute, "the pace hold after a job holding such rows, whatever its outcome")
 	fs.DurationVar(&c.lane.RepeatWindow, "repeat-window", 24*time.Hour, "how long after our action a park counts as a repeat")
 	fs.DurationVar(&c.lane.SlowRead, "slow-read", time.Second, "a Reader call slower than this holds lane actions for the quiet window")
 	fs.DurationVar(&c.lane.Poll, "poll", 5*time.Second, "DescribeDLQJob interval while a job runs")
