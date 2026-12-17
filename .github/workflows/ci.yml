@@ -50,3 +50,5 @@ jobs:
           ! helm template deploy/chart | grep -q 'imagePullSecrets:'
       - name: promtool
         run: docker run --rm -v "$PWD/deploy/alerts:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 check rules /rules/temporal-dlq-redriver.rules.yaml
+      - name: promtool test
+        run: docker run --rm -v "$PWD/deploy/alerts:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 test rules /rules/test/temporal-dlq-redriver.rules.test.yaml

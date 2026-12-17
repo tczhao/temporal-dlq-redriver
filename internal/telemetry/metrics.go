@@ -15,7 +15,7 @@ import (
 var (
 	taskCategories    = []string{"transfer", "timer", "visibility", "other"}
 	escalationReasons = []lane.EscalationReason{lane.EscalateOld, lane.EscalateRepeat, lane.EscalateMergeFailed, lane.EscalateOdd}
-	holdReasons       = []lane.HoldReason{lane.HoldVersion, lane.HoldAccess, lane.HoldJob, lane.HoldQuiet, lane.HoldRead, lane.HoldHistory, lane.HoldMatching, lane.HoldWorker}
+	holdReasons       = []lane.HoldReason{lane.HoldVersion, lane.HoldAccess, lane.HoldJob, lane.HoldPace, lane.HoldQuiet, lane.HoldStartup, lane.HoldRead, lane.HoldHistory, lane.HoldMatching, lane.HoldWorker}
 	outcomes          = []outcome{
 		{lane.Merge, lane.ResultOK}, {lane.Merge, lane.ResultFailed}, {lane.Merge, lane.ResultCancelled},
 		{lane.Refresh, lane.ResultOK}, {lane.Refresh, lane.ResultFailed}, {lane.Refresh, lane.ResultGone},
@@ -47,9 +47,13 @@ func (t *Telemetry) exposition() string {
 }
 
 func (t *Telemetry) writeQueues(b *strings.Builder) {
-	family(b, "temporal_dlq_rows", "gauge")
-	for _, c := range taskCategories {
-		sample(b, "temporal_dlq_rows", float64(t.rows[c]), "task_category", c)
+	// Before the first good probe, 0 rows would tell alert 1 every queue is
+	// empty and silence it.
+	if !t.probedAt.IsZero() {
+		family(b, "temporal_dlq_rows", "gauge")
+		for _, c := range taskCategories {
+			sample(b, "temporal_dlq_rows", float64(t.rows[c]), "task_category", c)
+		}
 	}
 	family(b, "temporal_dlq_oldest_age_seconds", "gauge")
 	for _, c := range taskCategories[:3] {

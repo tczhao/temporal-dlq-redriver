@@ -146,12 +146,12 @@ func define(fs *flag.FlagSet, c *config) {
 	fs.StringVar(&c.mode, "mode", "dry-run", "dry-run or auto; plan never writes")
 	fs.DurationVar(&c.lane.Tick, "tick", 30*time.Second, "one cadence for everything")
 	fs.DurationVar(&c.lane.Cutoff, "cutoff", 6*time.Hour, "age past which a non-exempt row goes to a person")
-	fs.DurationVar(&c.lane.Quiet, "quiet", 10*time.Minute, "no new park in the queue for this long; also the guard stability window")
+	fs.DurationVar(&c.lane.Quiet, "quiet", 10*time.Minute, "no new park in the queue for this long; also the guard stability window and the access hold after a denied write")
 	fs.IntVar(&c.lane.JobRows, "job-rows", 500, "rows per merge job")
 	fs.IntVar(&c.batchSize, "batch-size", 25, "server BatchSize per job")
 	fs.DurationVar(&c.lane.JobDeadline, "job-deadline", 5*time.Minute, "from the later of the job's start and our first successful Describe to CancelDLQJob")
 	fs.IntVar(&c.lane.CleanupRows, "cleanup-rows", 100, "most DELETE_HISTORY_EVENT rows per job")
-	fs.DurationVar(&c.lane.CleanupPause, "cleanup-pause", 5*time.Minute, "NotBefore after a job holding such rows, whatever its outcome")
+	fs.DurationVar(&c.lane.CleanupPause, "cleanup-pause", 5*time.Minute, "the pace hold after a job holding such rows, whatever its outcome")
 	fs.DurationVar(&c.lane.RepeatWindow, "repeat-window", 24*time.Hour, "how long after our action a park counts as a repeat")
 	fs.DurationVar(&c.lane.SlowRead, "slow-read", time.Second, "a Reader call slower than this holds lane actions for the quiet window")
 	fs.DurationVar(&c.lane.Poll, "poll", 5*time.Second, "DescribeDLQJob interval while a job runs")
@@ -204,11 +204,11 @@ func plan(ctx context.Context, r lane.Reader, c config, tel *telemetry.Telemetry
 	return nil
 }
 
+// run serves /metrics first and asks DescribeCluster once a tick until it
+// answers, so a lane started during a frontend outage waits instead of
+// exiting. The admin client's interceptor counts each failure and logs each
+// change of code.
 func run(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telemetry.Telemetry, clock lane.Clock) error {
-	l, err := newLane(ctx, r, w, c, tel, clock)
-	if err != nil {
-		return err
-	}
 	ln, err := net.Listen("tcp", c.metricsAddr)
 	if err != nil {
 		return err
@@ -218,7 +218,17 @@ func run(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telem
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
-	loop(ctx, clock, c.lane.Tick, func(ctx context.Context) { tel.Publish(l.Tick(ctx)) })
+	var l *lane.Lane
+	loop(ctx, clock, c.lane.Tick, func(ctx context.Context) {
+		if l == nil {
+			started, err := newLane(ctx, r, w, c, tel, clock)
+			if err != nil {
+				return
+			}
+			l = started
+		}
+		tel.Publish(l.Tick(ctx))
+	})
 	return nil
 }
 
