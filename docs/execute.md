@@ -124,7 +124,7 @@ temporal-dlq-redriver drain --category <id> --through <message-id> --write    me
 - **Jobs.** Before each job drain reads the range like the lane: `Max = min(through, Last, the 500th row read)`, stopping before the 101st cleanup row and before any odd row. 500-row jobs at BatchSize 25, back to back, each with the ownership pre-check, waited for and cancelled at the deadline like the lane's. G1, G3 and G4 are checked before each job; a bad one stops the drain with its reason.
 - **Odd rows.** An odd row ends the drain, reported with its message ID and task type.
 - **Foreign jobs.** A running job is waited out, re-checked every 5 min, without counting a failure.
-- **Cleanup pacing.** A job holding cleanup rows stops before the 101st and is followed by 5 min of `pace`, slept out like a foreign job's wait.
+- **Cleanup pacing.** A job holding cleanup rows stops before the 101st and is followed by 5 min of `pace`, which drain sleeps out without a `waiting` line.
 - **The person decided.** Drain ignores the cutoff, the quiet window and guard stability.
 - **Re-runnable.** Min is its progress: interrupt it at any point and run it again. A job left running by the interrupted run is foreign to the new one and waited out.
 - **In-scope queues only.** Other queues are tdbg work.
