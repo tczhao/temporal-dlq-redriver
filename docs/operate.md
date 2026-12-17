@@ -29,7 +29,7 @@ The lane dials one frontend, TLS-verified unless `--insecure`, with an optional 
 | `--mode` | `dry-run` | `dry-run` or `auto` |
 | `--tick` | `30s` | One cadence for everything |
 | `--cutoff` | `6h` | Age past which a non-exempt row goes to a person |
-| `--quiet` | `10m` | No new park in the queue for this long; also the guard stability window and the access hold after a denied write |
+| `--quiet` | `10m` | No new park in the queue for this long; also the guard stability window, the startup hold after each start and the access hold after a denied write |
 | `--job-rows` | `500` | Rows per merge job |
 | `--batch-size` | `25` | Server BatchSize per job |
 | `--job-deadline` | `5m` | From the later of the job's server StartTime and our first successful Describe to CancelDLQJob |
@@ -128,7 +128,7 @@ Prometheus `/metrics` on port 9090 (`--metrics-addr`, default `:9090`).
 | `temporal_dlq_rows` | gauge | `task_category` |
 | `temporal_dlq_oldest_age_seconds` | gauge | `task_category` |
 | `temporal_dlq_escalated_rows` | gauge | `reason`: old, repeat, merge-failed, odd |
-| `temporal_dlq_holds` | gauge, 1 or 0 | `reason`: version, access, job, pace, quiet, read, history, matching, worker |
+| `temporal_dlq_holds` | gauge, 1 or 0 | `reason`: version, access, job, pace, quiet, startup, read, history, matching, worker |
 | `temporal_dlq_job_rows` | gauge | `task_category`: transfer, timer, visibility |
 | `temporal_dlq_job_merged_rows` | gauge | `task_category`: transfer, timer, visibility |
 | `temporal_dlq_actions_total` | counter | `action`: merge, refresh; `result`: ok, failed, cancelled, gone |
@@ -205,6 +205,7 @@ Alert 5 names the reason. The running lane logs a `hold` line with `task_categor
 | `version` | The server is outside the tested range: upgrade the lane, or set `--allow-untested-version` after reading the release notes |
 | `access` | A write was denied in the last quiet window: fix the credentials or authorizer. The lane tries the next write a quiet window after the latest denial; no restart needed |
 | `job` | A foreign job holds the queue, or the ownership pre-check keeps failing: describe workflow `manage-dlq-tasks-<queue name>` in the system namespace; let a running job finish or stop it yourself. Cleanup pacing holds `pace`, not `job` |
+| `startup` | The lane started less than `--quiet` ago and keeps restarting: check pod restarts and [Lane down](#lane-down). With `--quiet` over about 50 min this fires after every start |
 | `read` | GetDLQTasks fails for that queue: read its front with tdbg. Three failures in a row at one min escalate it `odd` |
 | `history` | History unhealthy, or admin reads failing or slow: check the database and the history hosts |
 | `matching`, `worker` | That ring has no members: check the service |

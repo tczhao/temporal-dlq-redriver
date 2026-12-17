@@ -174,7 +174,10 @@ type Config struct {
 }
 
 type Input struct {
-	Now        time.Time
+	Now time.Time
+	// Started is when the lane started: it has no guard readings from the
+	// quiet window before that, so lane actions wait one out.
+	Started    time.Time
 	Queues     []Queue
 	Repeat     map[RunKey]RepeatEntry
 	Guards     Guards
@@ -226,6 +229,7 @@ const (
 	HoldJob      HoldReason = "job"
 	HoldPace     HoldReason = "pace"
 	HoldQuiet    HoldReason = "quiet"
+	HoldStartup  HoldReason = "startup"
 	HoldRead     HoldReason = "read"
 	HoldHistory  HoldReason = "history"
 	HoldMatching HoldReason = "matching"

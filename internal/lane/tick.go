@@ -66,6 +66,7 @@ type Lane struct {
 	r       Reader
 	w       Writer
 	o       Options
+	started time.Time
 	version string
 	queues  []Queue
 	guards  Guards
@@ -80,13 +81,12 @@ type Lane struct {
 // New starts a lane. A nil Writer is dry-run: the lane decides and reports
 // but never acts.
 func New(r Reader, w Writer, o Options) *Lane {
-	start := Guard{LastBad: o.Clock.Now()}
 	return &Lane{
 		r:       r,
 		w:       w,
 		o:       o,
+		started: o.Clock.Now(),
 		version: o.ServerVersion,
-		guards:  Guards{History: start, Matching: start, Worker: start},
 		repeat:  map[RunKey]RepeatEntry{},
 		found:   map[string]bool{},
 	}
@@ -128,6 +128,7 @@ func (l *Lane) now() time.Time {
 func (l *Lane) input() Input {
 	return Input{
 		Now:        l.now(),
+		Started:    l.started,
 		Queues:     l.queues,
 		Repeat:     l.repeat,
 		Guards:     l.guards,

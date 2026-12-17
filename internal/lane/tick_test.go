@@ -249,7 +249,7 @@ func TestAFailedPreCheckHoldsWithoutCountingAFailure(t *testing.T) {
 	}
 }
 
-// execute.md:85: "| `ok` | Each run with rows in `[Min, Max]` and no live repeat entry gets `{merged, ...}`"; policy.md:114, R2: a run that parks again in transfer after our merge is refreshed; execute.md:229, test 4.
+// execute.md:85: "| `ok` | Each run with rows in `[Min, Max]` and no live repeat entry gets `{merged, ...}`"; policy.md:115, R2: a run that parks again in transfer after our merge is refreshed; execute.md:229, test 4.
 func TestACompletedJobIsOKAndItsRunsAreRemembered(t *testing.T) {
 	l, f := reparked(t)
 	r := tick(t, l, f, 0)
@@ -443,7 +443,7 @@ func TestDryRunPlansButNeverWrites(t *testing.T) {
 	}
 }
 
-// flow.md:153: "Guards count the start time as the last bad reading, so the lane waits a full quiet window after start, and every queue's quiet window starts at process start too"; flow.md:242, test 8.
+// flow.md:153: "The lane holds lane actions `startup` for a full quiet window after start, and every queue's quiet window starts at process start too"; flow.md:242, test 8.
 func TestARestartWaitsAFullQuietWindowBeforeActing(t *testing.T) {
 	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
 	l := auto(f)
@@ -454,7 +454,7 @@ func TestARestartWaitsAFullQuietWindowBeforeActing(t *testing.T) {
 			t.Fatalf("writes %v at %v after start, want none before 10 min", f.writes(), f.clock.t.Sub(now))
 		}
 	}
-	if want := holds(transferQ, lane.HoldQuiet, lane.HoldHistory, lane.HoldMatching, lane.HoldWorker); !reflect.DeepEqual(r.Plan.Holds, want) {
+	if want := holds(transferQ, lane.HoldQuiet, lane.HoldStartup); !reflect.DeepEqual(r.Plan.Holds, want) {
 		t.Errorf("holds at 9m30s = %v, want %v", r.Plan.Holds, want)
 	}
 	tick(t, l, f, 30*time.Second)
@@ -546,7 +546,7 @@ func TestAtMostOneActionPerTick(t *testing.T) {
 	}
 }
 
-// inspect.md:36: "Any other `Reader` call that fails or takes over 1 s ... holds lane actions for 10 min"; policy.md:133.
+// inspect.md:36: "Any other `Reader` call that fails or takes over 1 s ... holds lane actions for 10 min"; policy.md:134.
 func TestASlowReadHoldsLaneActionsForTheQuietWindow(t *testing.T) {
 	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
 	l := auto(f)

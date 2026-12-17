@@ -210,7 +210,7 @@ func TestTwoFailedOrCancelledJobsInARowEndTheDrain(t *testing.T) {
 	}
 }
 
-// execute.md:122: "G1, G3 and G4 are checked before each job; a bad one stops the drain with its reason"; policy.md:78: drain skips "the 10 min stability, but not G1, G3, G4"; execute.md:238, test 13.
+// execute.md:122: "G1, G3 and G4 are checked before each job; a bad one stops the drain with its reason"; policy.md:79: drain skips "the 10 min stability, but not G1, G3, G4"; execute.md:238, test 13.
 func TestABadGuardBeforeAJobStopsTheDrainWithItsReason(t *testing.T) {
 	for _, guard := range []lane.HoldReason{lane.HoldHistory, lane.HoldMatching, lane.HoldWorker} {
 		t.Run(string(guard), func(t *testing.T) {
@@ -229,7 +229,7 @@ func TestABadGuardBeforeAJobStopsTheDrainWithItsReason(t *testing.T) {
 	}
 }
 
-// execute.md:125: "A job holding cleanup rows stops before the 101st and is followed by 5 min"; policy.md:92; execute.md:238, test 13.
+// execute.md:125: "A job holding cleanup rows stops before the 101st and is followed by 5 min"; policy.md:93; execute.md:238, test 13.
 func TestCleanupRowsCapAJobAt100AndPauseBeforeTheNext(t *testing.T) {
 	f := newFake(queued(lane.Timer, rows(1, 250, deleteHistory, oldAge)))
 
@@ -248,7 +248,7 @@ func TestCleanupRowsCapAJobAt100AndPauseBeforeTheNext(t *testing.T) {
 	}
 }
 
-// execute.md:126: "The person decided. Drain ignores the cutoff, the quiet window and guard stability"; policy.md:78.
+// execute.md:126: "The person decided. Drain ignores the cutoff, the quiet window and guard stability"; policy.md:79.
 func TestADrainIgnoresTheCutoffAndTheQuietWindow(t *testing.T) {
 	f := newFake(queued(lane.Transfer, rows(1, 10, activity, oldAge)))
 

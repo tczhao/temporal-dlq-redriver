@@ -214,6 +214,7 @@ func holds(in Input, q Queue, kind ActionKind) []Hold {
 		{in.Now.Before(q.NotBefore), HoldJob},
 		{in.Now.Before(q.PaceUntil), HoldPace},
 		{laneAction && in.Now.Sub(q.LastMovedAt) < in.Config.Quiet, HoldQuiet},
+		{laneAction && recent(in, in.Started), HoldStartup},
 		{q.ReadFailures > 0 || (q.Front == nil && len(q.Range) == 0), HoldRead},
 		{unsteady(in, in.Guards.History) || (laneAction && recent(in, in.Guards.LastSlowRead)), HoldHistory},
 		{unsteady(in, in.Guards.Matching), HoldMatching},
