@@ -205,7 +205,7 @@ Alert 5 names the reason; `temporal-dlq-redriver plan` shows which queue.
 | `version` | The server is outside the tested range: upgrade the lane, or set `--allow-untested-version` after reading the release notes |
 | `access` | A write was denied: fix the credentials or authorizer, then restart |
 | `job` | A foreign job holds the queue: describe workflow `manage-dlq-tasks-<queue name>` in the system namespace; let it finish or stop it yourself |
-| `read` | GetDLQTasks fails for that queue: read its front with tdbg. Three failures in a row at one min escalate it `odd` |
+| `read` | GetDLQTasks fails for that queue, or GetNamespace for a row it returned; the `admin error` log line names the method. Read its front with tdbg. Three failures in a row at one min escalate it `odd` |
 | `history` | History unhealthy, or admin reads failing or slow: check the database and the history hosts |
 | `matching`, `worker` | That ring has no members: check the service |
 

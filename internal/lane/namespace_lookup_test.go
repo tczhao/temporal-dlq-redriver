@@ -28,7 +28,7 @@ func (f lookupFails) GetNamespace(ctx context.Context, id string) (bool, error) 
 	return false, status.Error(codes.Unavailable, "")
 }
 
-// inspect.md:36: "A GetDLQTasks failure, a GetNamespace failure for one of its rows, or no rows while ListQueues counts some, holds only that queue (`read`); the other queues go on. ... Three in a row at the same min escalate that queue `odd`"; inspect.md:133, test 11.
+// inspect.md:36: "A GetDLQTasks failure, a GetNamespace failure for a row it returned, or no rows while ListQueues counts some, holds only that queue (`read`); the other queues go on. ... Three in a row at the same min escalate that queue `odd`"; inspect.md:133, test 11.
 func TestAFailingNamespaceLookupHoldsOnlyItsQueue(t *testing.T) {
 	read := lane.Plan{Holds: holds(transferQ, lane.HoldRead)}
 	odd := lane.Plan{Escalations: escalate(transferQ, lane.EscalateOdd, 5)}

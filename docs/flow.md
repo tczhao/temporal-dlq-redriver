@@ -142,7 +142,7 @@ Blocked is the only escalated state. It clears itself when the rows leave; there
 | Job terminated mid-batch | Rows re-enqueued but not yet deleted stay in the DLQ; the next merge re-adds them | History tasks are at-least-once; duplicates are dropped or rejected ([execute.md](execute.md#what-the-server-gives-us)) |
 | A person's tdbg merge or purge on the same queue | Our pre-check sees it RUNNING, even a tdbg merge whose default max equals ours | Foreign: wait it out with notBefore +5 min, never cancel |
 | A namespace deleted with rows still parked | AddTasks fails NotFound, which fails any job that covers those rows ([inspect.md](inspect.md#what-the-server-gives-us)) | GetNamespace marks the rows `odd` before any merge; a person purges them |
-| A queue that can't be read | GetDLQTasks fails, for example on an undecodable row | Hold `read` on that queue only; three failures in a row at one min escalate it `odd` |
+| A queue that can't be read | GetDLQTasks fails, for example on an undecodable row, or GetNamespace fails for a row it returned | Hold `read` on that queue only; three failures in a row at one min escalate it `odd` |
 | A write denied: PermissionDenied, Unauthenticated, Unimplemented | Hold `access` until restart; counted in `temporal_dlq_admin_errors_total` | Fix the credentials or authorizer, restart |
 | Server version outside the tested range | Hold `version`: dry-run | Upgrade the lane, or `--allow-untested-version` |
 | Two instances | Each can run a job on a different queue; the server allows one job per queue, and refresh is idempotent | An accepted risk, below |
