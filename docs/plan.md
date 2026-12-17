@@ -55,6 +55,7 @@ deploy/chart/         Helm chart
 deploy/alerts/        example Prometheus rules
 scripts/              third-party notices
 test/e2e/             harness, Docker Compose
+examples/demo/        one parked task, redriven, in one command
 ```
 
 ## Product modes

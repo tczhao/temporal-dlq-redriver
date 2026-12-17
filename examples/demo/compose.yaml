@@ -1,0 +1,27 @@
+# The e2e suite's Temporal cluster, plus a workflow worker and the redriver
+# built from this checkout. run.sh starts each when its step comes.
+name: dlq-demo
+
+include:
+  - ../../test/e2e/compose.yaml
+
+services:
+  demo-worker:
+    profiles: [demo]
+    build:
+      context: ../..
+      dockerfile_inline: |
+        FROM golang:1.26.11-trixie@sha256:9d04cecbc3a5e9781700b86e19d52cb120f13a4bd201f5efb35de29e4c25ba1d
+        WORKDIR /src
+        COPY go.mod go.sum ./
+        RUN go mod download
+        COPY . .
+        RUN CGO_ENABLED=0 go build -o /worker ./examples/demo/worker
+        ENTRYPOINT ["/worker"]
+    command: ["frontend:7233", "demo", "demo"]
+
+  redriver:
+    profiles: [demo]
+    build: ../..
+    # A real lane waits 10 min of quiet before it acts; 15 s keeps the demo short.
+    command: ["run", "--address", "frontend:7233", "--insecure", "--mode", "auto", "--tick", "1s", "--quiet", "15s", "--poll", "1s"]
