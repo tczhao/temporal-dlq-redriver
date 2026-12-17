@@ -30,6 +30,9 @@ jobs:
       - name: test
         run: go test -race -count=1 ./...
 
+  e2e:
+    uses: ./.github/workflows/e2e.yml
+
   binaries:
     runs-on: ubuntu-latest
     steps:
@@ -94,7 +97,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish)
-    needs: [test, binaries, image, chart]
+    needs: [test, e2e, binaries, image, chart]
     runs-on: ubuntu-latest
     permissions:
       contents: write

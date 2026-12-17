@@ -2,6 +2,7 @@ name: e2e
 
 on:
   workflow_dispatch:
+  workflow_call:
   schedule:
     - cron: "17 3 * * *"
   push:
@@ -10,8 +11,10 @@ on:
 permissions:
   contents: read
 
+# When release.yml calls this workflow, github.workflow is "release", so a
+# release's e2e and a nightly run on the same ref never cancel each other.
 concurrency:
-  group: e2e-${{ github.ref }}
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
