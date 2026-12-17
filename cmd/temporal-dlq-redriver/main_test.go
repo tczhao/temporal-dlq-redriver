@@ -284,7 +284,7 @@ func untimed(t *testing.T, out string) []string {
 	return ls
 }
 
-// flow.md:18: `plan` is "one read-only pass, printed"; flow.md:20: "`plan` has no history, so holds that need one (quiet window, guard stability) show as holds"; flow.md:126, I3: `plan` gets no `Writer`. The owner added a per-queue summary first, so a held plan still says what is there.
+// flow.md:18: `plan` is "one read-only pass, printed"; flow.md:20: "`plan` has no history, so holds that need one (quiet window, startup) show as holds"; flow.md:126, I3: `plan` gets no `Writer`. The owner added a per-queue summary first, so a held plan still says what is there.
 func TestPlanPrintsThePlanAndNeverWrites(t *testing.T) {
 	f := &fake{
 		queues: []lane.Queue{
@@ -308,9 +308,7 @@ func TestPlanPrintsThePlanAndNeverWrites(t *testing.T) {
 		`{"level":"WARN","msg":"escalation","task_category":"timer","reason":"old","rows":5,"front_id":1,"age":"7h0m0s"}`,
 		`{"level":"WARN","msg":"escalation","task_category":"other","reason":"odd","rows":2}`,
 		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"quiet"}`,
-		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"history"}`,
-		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"matching"}`,
-		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"worker"}`,
+		`{"level":"INFO","msg":"hold","task_category":"transfer","reason":"startup"}`,
 	}
 	if got := untimed(t, out.String()); !slices.Equal(got, want) {
 		t.Errorf("plan printed\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

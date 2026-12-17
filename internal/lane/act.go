@@ -50,7 +50,7 @@ func (l *Lane) merge(ctx context.Context, in Input, a Action) Result {
 		q.NotBefore = now.Add(pause)
 	}
 	if a.Cleanup && o.result != "" {
-		q.NotBefore = later(q.NotBefore, now.Add(l.o.Config.CleanupPause))
+		q.PaceUntil = now.Add(l.o.Config.CleanupPause)
 	}
 	return o.result
 }
@@ -181,7 +181,7 @@ func (l *Lane) refresh(ctx context.Context, in Input, a Action) Result {
 func (l *Lane) deny(err error) bool {
 	switch status.Code(err) {
 	case codes.PermissionDenied, codes.Unauthenticated, codes.Unimplemented:
-		l.denied = true
+		l.denied = l.now()
 		return true
 	}
 	return false

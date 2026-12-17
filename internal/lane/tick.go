@@ -66,11 +66,12 @@ type Lane struct {
 	r       Reader
 	w       Writer
 	o       Options
+	started time.Time
 	version string
 	queues  []Queue
 	guards  Guards
 	repeat  map[RunKey]RepeatEntry
-	denied  bool
+	denied  time.Time
 	found   map[string]bool
 	// drain is the one category a drain works on, 0 for the lane.
 	drain   Category
@@ -80,13 +81,12 @@ type Lane struct {
 // New starts a lane. A nil Writer is dry-run: the lane decides and reports
 // but never acts.
 func New(r Reader, w Writer, o Options) *Lane {
-	start := Guard{LastBad: o.Clock.Now()}
 	return &Lane{
 		r:       r,
 		w:       w,
 		o:       o,
+		started: o.Clock.Now(),
 		version: o.ServerVersion,
-		guards:  Guards{History: start, Matching: start, Worker: start},
 		repeat:  map[RunKey]RepeatEntry{},
 		found:   map[string]bool{},
 	}
@@ -127,15 +127,16 @@ func (l *Lane) now() time.Time {
 
 func (l *Lane) input() Input {
 	return Input{
-		Now:          l.now(),
-		Queues:       l.queues,
-		Repeat:       l.repeat,
-		Guards:       l.guards,
-		VersionOK:    supported(l.version) || l.o.AllowUntested,
-		AccessDenied: l.denied,
-		Drain:        l.drain != 0,
-		Through:      l.through,
-		Config:       l.o.Config,
+		Now:        l.now(),
+		Started:    l.started,
+		Queues:     l.queues,
+		Repeat:     l.repeat,
+		Guards:     l.guards,
+		VersionOK:  supported(l.version) || l.o.AllowUntested,
+		LastDenied: l.denied,
+		Drain:      l.drain != 0,
+		Through:    l.through,
+		Config:     l.o.Config,
 	}
 }
 
@@ -186,7 +187,7 @@ func (l *Lane) reconcile(listed []Queue) {
 }
 
 func carry(q, p Queue) Queue {
-	q.Failures, q.FailedMax, q.NotBefore = p.Failures, p.FailedMax, p.NotBefore
+	q.Failures, q.FailedMax, q.NotBefore, q.PaceUntil = p.Failures, p.FailedMax, p.NotBefore, p.PaceUntil
 	if q.Last == p.Last {
 		q.LastMovedAt = p.LastMovedAt
 	}
@@ -231,13 +232,11 @@ func (l *Lane) reread(ctx context.Context, q *Queue) {
 func (l *Lane) readFront(ctx context.Context, q *Queue) {
 	q.Front = nil
 	rows, _, ok := l.page(ctx, q, 1, nil)
-	if !ok || len(rows) == 0 {
+	if !ok || len(rows) == 0 || !l.lookup(ctx, &rows[0]) {
 		failed(q, false)
 		return
 	}
-	if l.lookup(ctx, &rows[0]) {
-		q.Front, q.ReadFailures = &rows[0], 0
-	}
+	q.Front, q.ReadFailures = &rows[0], 0
 }
 
 func (l *Lane) readRange(ctx context.Context, q *Queue, limit int) {
@@ -262,6 +261,7 @@ func (l *Lane) readRange(ctx context.Context, q *Queue, limit int) {
 	}
 	for i := range rows {
 		if !l.lookup(ctx, &rows[i]) {
+			failed(q, true)
 			return
 		}
 	}
@@ -282,6 +282,8 @@ func (l *Lane) page(ctx context.Context, q *Queue, size int, token []byte) ([]Ro
 	return rows, next, err == nil
 }
 
+// lookup, like page, counts a slow GetNamespace toward the slow-read hold but
+// not a failed one: the caller counts that as a failed read of the row's queue.
 func (l *Lane) lookup(ctx context.Context, r *Row) bool {
 	if !r.Decodable {
 		return true
@@ -292,7 +294,7 @@ func (l *Lane) lookup(ctx context.Context, r *Row) bool {
 		start := l.now()
 		var err error
 		found, err = l.r.GetNamespace(ctx, id)
-		l.observe(start, err)
+		l.observe(start, nil)
 		if err != nil {
 			return false
 		}
