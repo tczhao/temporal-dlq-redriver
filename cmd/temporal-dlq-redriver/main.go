@@ -204,11 +204,10 @@ func plan(ctx context.Context, r lane.Reader, c config, tel *telemetry.Telemetry
 	return nil
 }
 
+// run serves /metrics first and asks DescribeCluster once a tick until it
+// answers, so a lane started during a frontend outage waits instead of
+// exiting. The admin client's interceptor logs and counts each failure.
 func run(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telemetry.Telemetry, clock lane.Clock) error {
-	l, err := newLane(ctx, r, w, c, tel, clock)
-	if err != nil {
-		return err
-	}
 	ln, err := net.Listen("tcp", c.metricsAddr)
 	if err != nil {
 		return err
@@ -218,7 +217,17 @@ func run(ctx context.Context, r lane.Reader, w lane.Writer, c config, tel *telem
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
-	loop(ctx, clock, c.lane.Tick, func(ctx context.Context) { tel.Publish(l.Tick(ctx)) })
+	var l *lane.Lane
+	loop(ctx, clock, c.lane.Tick, func(ctx context.Context) {
+		if l == nil {
+			started, err := newLane(ctx, r, w, c, tel, clock)
+			if err != nil {
+				return
+			}
+			l = started
+		}
+		tel.Publish(l.Tick(ctx))
+	})
 	return nil
 }
 
