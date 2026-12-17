@@ -146,7 +146,7 @@ No request queue, no exec into a pod, no range refresh.
 | Job finished while down | Min moved; the next ListQueues shows it |
 | Job running, worker down | G4 holds; the job finishes late, once the worker returns (accepted risk) |
 | Refresh in flight | Outcome unknown and the repeat map is gone: if the run parks again it starts at merge (accepted risk) |
-| SIGTERM | No new action. A running job keeps running server-side; a refresh in flight finishes within its 10 s deadline |
+| SIGTERM | No new action. A running job keeps running server-side. The signal cancels every call in flight (`cmd/temporal-dlq-redriver/main.go:52`). A refresh in flight is cut off with Canceled rather than given its 10 s deadline, and is logged as an `action` line with `result` `failed` (`internal/lane/act.go:174-175`) though the server may have applied it; as in the row above, its outcome is unknown and the repeat map is gone |
 
 ## Dry-run output
 
@@ -155,7 +155,7 @@ One JSON line per planned action, escalation and hold, logged once each time it 
 ```
 {"msg":"plan","mode":"dry-run","action":"merge","task_category":"transfer","min_id":1201,"max_id":1700,"rows":500}
 {"msg":"plan","mode":"dry-run","action":"refresh","task_category":"timer"}
-{"msg":"escalation","task_category":"transfer","reason":"old","rows":12,"front_id":980,"age":"7h12m"}
+{"msg":"escalation","task_category":"transfer","reason":"old","rows":12,"front_id":980,"age":"7h12m0s"}
 {"msg":"hold","task_category":"transfer","reason":"quiet"}
 ```
 

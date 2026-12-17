@@ -40,7 +40,7 @@ One instance per self-hosted Temporal cluster: a pod, a container or a plain pro
 | 5 | telemetry | Ten `temporal_dlq_` metrics, JSON logs with a field allowlist. Design: [docs/operate.md](operate.md#telemetry) | Closed label sets, no IDs |
 | 6 | deploy | Image, binaries, Helm chart, five example Prometheus alert rules. Design: [docs/operate.md](operate.md#deploy) | One replica, no Kubernetes API access |
 | 7 | runbooks | Drain a backlog, each escalation, a long hold, lane down, purge via tdbg. Design: [docs/operate.md](operate.md#runbooks) | Purge is a person running tdbg, never this binary |
-| 8 | e2e | Temporal v1.30.8 on kind or compose, one container per service; Postgres, and Cassandra with Postgres visibility; 14 scenarios, no failpoints. Design: [docs/operate.md](operate.md#e2e) | Proves act before any real cluster sees a write |
+| 8 | e2e | Temporal v1.30.8 on Docker Compose, one container per service; Postgres, and Cassandra with Postgres visibility; 14 scenarios, no failpoints. Design: [docs/operate.md](operate.md#e2e) | Proves act before any real cluster sees a write |
 
 Decision diagrams: [docs/diagrams.md](diagrams.md). Review history: [docs/review.md](review.md).
 
@@ -54,7 +54,7 @@ internal/telemetry/   metrics, logger
 deploy/chart/         Helm chart
 deploy/alerts/        example Prometheus rules
 scripts/              third-party notices
-test/e2e/             harness, kind or compose
+test/e2e/             harness, Docker Compose
 ```
 
 ## Product modes

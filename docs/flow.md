@@ -12,8 +12,8 @@ Every 30 s one tick reads the DLQ, runs a pure `Decide`, and takes at most one a
 
 | Package | Owns | Never |
 |---|---|---|
-| `internal/admin` | gRPC to the frontend; `Reader` and `Writer`; the method allowlist interceptor; error redaction; the version gate | PurgeDLQTasks, PurgeDLQMessages, AddTasks, or any method outside the allowlist |
-| `internal/lane` | read (every periodic call), `Decide` (pure), act (merge, wait, cancel, refresh), the in-memory state | IDs in logs or metrics |
+| `internal/admin` | gRPC to the frontend; `Reader` and `Writer`; the method allowlist interceptor; error redaction | PurgeDLQTasks, PurgeDLQMessages, AddTasks, or any method outside the allowlist |
+| `internal/lane` | read (every periodic call), `Decide` (pure), act (merge, wait, cancel, refresh), the in-memory state, the version gate | IDs in logs or metrics |
 | `internal/telemetry` | metrics and the field-allowlist logger | labels outside closed sets |
 | `cmd/temporal-dlq-redriver` | `run` (the loop), `plan` (one read-only pass, printed), `drain` (a person's foreground merge, [execute.md](execute.md#drain)) | |
 
@@ -174,7 +174,7 @@ The only package that imports `go.temporal.io/server`, and only its proto packag
 - **No purge, no AddTasks.** No PurgeDLQTasks, PurgeDLQMessages or AddTasks symbol, enforced by a source-scan test. The merge job's AddTasks calls are made by the server's own worker (`service/worker/fx.go:51-63`, `service/worker/dlq/workflow.go:394-410`), never by the lane.
 - **Allowlist interceptor.** A gRPC client interceptor rejects any method outside a constant list of the nine full method names (`api/adminservice/v1/service_grpc.pb.go:40-62`). A test checks the constant equals what `Reader` and `Writer` wrap.
 - **Error redaction.** Every error leaves the package as `{Method, Code}`; the server's message is dropped because it can carry workflow and run IDs (`common/persistence/sql/execution.go:222`).
-- **Version gate.** DescribeCluster returns `server_version`, a build constant (`service/frontend/admin_handler.go:1075`). A supported range, tested in CI, lives in code; an unknown version forces dry-run unless `--allow-untested-version`. The DLQ job workflow and task blobs are server internals, so a version change fails closed. So are the job's workflow-ID format (`admin_handler.go:2336-2347`) and the `DLQJobToken` proto the pre-check builds (`proto/internal/temporal/server/api/adminservice/v1/request_response.proto:466-469`, marked internal-only); the version gate and the CI matrix cover both.
+- **Version gate.** DescribeCluster returns `server_version`, a build constant (`service/frontend/admin_handler.go:1075`). The admin client only passes it on; the gate is in `internal/lane`. The tested range, v1.30.x, is `testedMinor` (`internal/lane/tick.go:16`), matched by `supported` in the same file; an unknown version forces dry-run unless `--allow-untested-version`: every write holds `version` (`internal/lane/decide.go:212`). The gate judges the latest `server_version` from every DescribeCluster: the one `options` in `cmd/temporal-dlq-redriver/main.go` makes at start, and each guard read (`readGuards` in `internal/lane/tick.go`), so a server upgraded under a running lane holds its next write without a restart. The DLQ job workflow and task blobs are server internals, so a version change fails closed. So are the job's workflow-ID format (`admin_handler.go:2336-2347`) and the `DLQJobToken` proto the pre-check builds (`proto/internal/temporal/server/api/adminservice/v1/request_response.proto:466-469`, marked internal-only); the version gate and the CI matrix cover both.
 - **Deadlines.** Reads 5 s, writes 10 s.
 
 ## Decisions
@@ -244,7 +244,7 @@ Admin client:
 1. Non-test code never references PurgeDLQTasks, PurgeDLQMessages or AddTasks (source scan) and imports no `go.temporal.io/server` package but the proto packages (import scan).
 2. The interceptor rejects a method outside the allowlist before it leaves the process; the allowlist equals the nine wrapped methods.
 3. A server error whose message carries a workflow ID comes out as `{Method, Code}` with no message.
-4. Version gate: a `server_version` outside the range makes the client read-only; `--allow-untested-version` lifts it.
+4. Version gate, in `internal/lane`: a `server_version` outside the range makes every write hold `version`; `--allow-untested-version` lifts it.
 
 Loop, with fakes for admin and the clock:
 

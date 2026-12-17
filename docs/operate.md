@@ -4,7 +4,7 @@ Drill-down of components 5 to 8 in [plan.md](plan.md): connection and configurat
 
 ## TL;DR
 
-The lane dials one frontend, TLS-verified unless `--insecure`, with an optional bearer token, and needs a system admin claim; every threshold is a flag, and the few fixed counts are listed as constants. It ships as an image, binaries and a Helm chart with one replica and no Kubernetes API access, exports eight `temporal_dlq_` metrics and five example alert rules, and has runbooks for a backlog drain, each escalation, a long hold, lane down and purge. An e2e harness on Temporal v1.30.8 runs 14 scenarios on Postgres, and scenarios 1, 2 and the planted-row ones on Cassandra, with no failpoints.
+The lane dials one frontend, TLS-verified unless `--insecure`, with an optional bearer token, and needs a system admin claim; every threshold is a flag, and the few fixed counts are listed as constants. It ships as an image, binaries and a Helm chart with one replica and no Kubernetes API access, exports ten `temporal_dlq_` metrics and five example alert rules, and has runbooks for a backlog drain, each escalation, a long hold, lane down and purge. An e2e harness on Temporal v1.30.8 runs 14 scenarios on Postgres, and scenarios 1, 2 and the planted-row ones on Cassandra, with no failpoints.
 
 ## Connection
 
