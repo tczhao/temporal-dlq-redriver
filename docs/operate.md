@@ -103,7 +103,7 @@ To cut a release:
 
 1. Dry-run the release on the commit: `gh workflow run release.yml --ref main`, and wait for green. It runs the e2e matrix, builds everything and pushes nothing. The tag run gates on e2e too; the dry run finds a failure before a tag exists.
 2. Tag the commit and push the tag: `git tag vX.Y.Z <sha>`, `git push origin vX.Y.Z`. The publish job refuses a tag whose commit is not on `main`.
-3. If an e2e leg or the publish job fails, re-run the failed jobs, or run `gh workflow run release.yml --ref vX.Y.Z -f publish=true`, which runs e2e again first.
+3. If an e2e leg or the publish job fails, re-run the failed jobs, or run `gh workflow run release.yml --ref vX.Y.Z -f publish=true`, which runs e2e again first. If an e2e leg still fails on a re-run, the tagged commit is broken: fix it on `main` and cut a new tag. The failed tag published nothing.
 
 ## Telemetry
 
