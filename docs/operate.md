@@ -198,7 +198,7 @@ Drain moves about 1,000 to 3,000 rows a minute (estimate); cleanup rows about 1,
 
 ### A long hold
 
-Alert 5 names the reason. The running lane logs a `hold` line with `task_category` and `reason` each time a hold starts (`internal/telemetry/telemetry.go:229-230`), and its `/metrics` shows whether the hold is still on (`temporal_dlq_holds{reason}`). `temporal-dlq-redriver plan` can show the other reasons, but never `job`, `access` or `pace`: it starts a fresh lane with no `Writer`, whose act step returns before the ownership pre-check (`cmd/temporal-dlq-redriver/main.go:193-198`, `internal/lane/act.go:25-27`), and those three come only from a write's answer. The alert can fire, or keep firing, up to 10 min after a hold clears; once `temporal_dlq_holds` reads 0 for the reason, the alert resolves by itself.
+Alert 5 names the reason. The running lane logs a `hold` line with `task_category` and `reason` each time a hold starts (`internal/telemetry/telemetry.go:229-230`), and its `/metrics` shows whether the hold is still on (`temporal_dlq_holds{reason}`). `temporal-dlq-redriver plan` shows `version` and `read` as the lane sees them; for every other reason, `/metrics` is the check. `plan` starts a fresh lane with no `Writer` (`cmd/temporal-dlq-redriver/main.go:193-198`): its other holds are those of a lane that has just started, and it never shows `job`, `access` or `pace`, which come only from a write's answer, because its act step returns before the ownership pre-check (`internal/lane/act.go:25-27`). The alert can fire, or keep firing, up to 10 min after a hold clears; once `temporal_dlq_holds` reads 0 for the reason, the alert resolves by itself.
 
 | Reason | Do |
 |---|---|
