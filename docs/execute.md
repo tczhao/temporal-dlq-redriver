@@ -146,7 +146,7 @@ No request queue, no exec into a pod, no range refresh.
 | Job finished while down | Min moved; the next ListQueues shows it |
 | Job running, worker down | G4 holds; the job finishes late, once the worker returns (accepted risk) |
 | Refresh in flight | Outcome unknown and the repeat map is gone: if the run parks again it starts at merge (accepted risk) |
-| SIGTERM | No new action. The signal cancels every call in flight (`cmd/temporal-dlq-redriver/main.go:52`). A running job keeps running server-side. A refresh in flight is cut off with Canceled rather than given its 10 s deadline, and is logged and counted `failed` (`internal/lane/act.go:174-175`) though the server may have applied it; as in the row above, its outcome is unknown and the repeat map is gone |
+| SIGTERM | No new action. The signal cancels every call in flight (`cmd/temporal-dlq-redriver/main.go:52`). A running job keeps running server-side. A refresh in flight is cut off with Canceled rather than given its 10 s deadline, and is logged as an `action` line with `result` `failed` (`internal/lane/act.go:174-175`) though the server may have applied it; as in the row above, its outcome is unknown and the repeat map is gone |
 
 ## Dry-run output
 
