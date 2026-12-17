@@ -35,7 +35,7 @@ Every tick the lane makes one ListQueues call; it reads one front row and its na
 
 **Read failures.** A GetDLQTasks failure, a GetNamespace failure for a row it returned, or no rows while ListQueues counts some, holds only that queue (`read`); the other queues go on. The next tick re-runs the read that failed, the front read or the range read, before Decide. The count resets only when that same read succeeds or min moves, so a corrupt row in the middle of a range, behind a readable front, still counts up. Three in a row at the same min escalate that queue `odd`. Any other `Reader` call that fails or takes over 1 s, and a GetDLQTasks or GetNamespace call that takes over 1 s, holds lane actions for 10 min ([policy.md](policy.md#guards)).
 
-`DescribeCluster` is also read once at start, before the first classification: it supplies `cluster_name` and `server_version`.
+`DescribeCluster` is also read at start, before the first classification: it supplies `cluster_name` and `server_version`. If it fails, `run` serves `/metrics` and asks again once a tick until it answers, while `plan` and `drain` exit ([flow.md](flow.md#f6-a-lane-started-during-a-frontend-outage-waits)).
 
 ## Row age
 
@@ -63,7 +63,7 @@ Every tick the lane makes one ListQueues call; it reads one front row and its na
 | GetDLQTasks, 1 row | one primary-key range read | a queue's min changed, or its last read failed |
 | GetNamespace | one primary-key read of namespace metadata on SQL, two on Cassandra | with each front read, and once per distinct namespace in a range read |
 | DeepHealthCheck | none: fan-out to every history host, each answering from its own metrics (`admin_handler.go:260-271`, `service/frontend/health_check.go:48-104`) | every tick while a front is fresh or exempt; every 30 s during a job wait |
-| DescribeCluster | membership from memory plus one primary-key read of cluster metadata (`admin_handler.go:1017-1071`; `sql/sqlplugin/postgresql/cluster_metadata.go:22`) | with the guards, and once at start |
+| DescribeCluster | membership from memory plus one primary-key read of cluster metadata (`admin_handler.go:1017-1071`; `sql/sqlplugin/postgresql/cluster_metadata.go:22`) | with the guards, and at start until it answers |
 | GetDLQTasks, up to 5 pages of 100 | primary-key range reads | per candidate tried, before an action |
 
 ## Scope

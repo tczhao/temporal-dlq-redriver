@@ -60,13 +60,13 @@ The wait in step 6 is a blocking wait inside one action, not a second tick rate.
 
 | Scope | Field | After a restart |
 |---|---|---|
-| queue | last ID, and when it last moved (quiet window) | from the first ListQueues; "moved" starts at process start |
+| queue | last ID, and when it last moved (quiet window) | from the first ListQueues; "moved" starts when the lane starts, at the first DescribeCluster that answers ([F6](#f6-a-lane-started-during-a-frontend-outage-waits)) |
 | queue | min ID | ListQueues |
 | queue | cached front: visibility_time, task type, run, odd | one GetDLQTasks and one GetNamespace |
 | queue | merge failures, and the failed job's max | 0 |
 | queue | read failures in a row at the current min | 0 |
 | queue | notBefore, and the end of the cleanup pause | none |
-| guard | time of the last reading, and of the last bad or unknown one | unread; `startup` holds lane actions for one quiet window from process start |
+| guard | time of the last reading, and of the last bad or unknown one | unread; `startup` holds lane actions for one quiet window from the lane's start ([F6](#f6-a-lane-started-during-a-frontend-outage-waits)) |
 | lane | time of the last `Reader` call that took over 1 s, or failed other than GetDLQTasks or GetNamespace | none |
 | run | repeat map: run to {merged, refreshed or refresh failed, at, each in-scope queue's last ID then, oldest visibility_time}, dropped after 24 h | lost: an accepted risk |
 | lane | running job: token, max ID, deadline | the next pre-check on that queue sees the job running |
@@ -134,8 +134,8 @@ Blocked is the only escalated state. It clears itself when the rows leave; there
 
 | Down or broken | What happens | Recovery |
 |---|---|---|
-| Lane process | No detection, no action. Rows stay durable in the DLQ, and the server's `dlq_writes` still feeds alert 1 | Restart re-derives everything; the first action comes after a full quiet window. Alert 4 after 10 min |
-| Frontend | Every call fails; no good probe | Alert 4 keys on the last good probe |
+| Lane process | No detection, no action. Rows stay durable in the DLQ, and the server's `dlq_writes` still feeds alert 1 | Restart re-derives everything; the first action comes after a full quiet window. Alert 4 about a minute after the target goes down or away, or about 16 min after the last good probe while the process runs but cannot probe: 900 s, then `for: 1m` |
+| Frontend | Every call fails; no good probe. A lane started during the outage serves `/metrics` and asks DescribeCluster once a tick until it answers ([F6](#f6-a-lane-started-during-a-frontend-outage-waits)) | Alert 4 about 16 min after the last good probe. A lane started during the outage has none, so its probe timestamp is 0 and alert 4 fires about a minute after its first scrape. It reports no `temporal_dlq_rows`, so alert 1 still fires from the server's counter. Its quiet window starts when DescribeCluster answers |
 | History unhealthy, database slow | G1 trips at 500 ms average persistence latency; any `Reader` call that takes over 1 s, or fails other than GetDLQTasks or GetNamespace, holds lane actions for 10 min; a failed GetDLQTasks or GetNamespace holds its queue `read` ([inspect.md](inspect.md#the-read-step)); a bad G1 reading during our job cancels it; parks continue | Resumes once readings are clean for 10 min and the queue is quiet |
 | Matching down | G3 holds every merge and refresh: the merge job is itself a system workflow (`admin_handler.go:2113-2117`) | Resumes as above |
 | Worker service down | G4 holds new merges. A running job stalls, and DescribeDLQJob fails because it runs a workflow query (`admin_handler.go:2143-2194`) | At the deadline CancelDLQJob terminates the job with no worker (`admin_handler.go:2196-2215`). Two failures in a row escalate `merge-failed` |
@@ -150,7 +150,7 @@ Blocked is the only escalated state. It clears itself when the rows leave; there
 
 ## Restart
 
-Everything is re-derived. The lane holds lane actions `startup` for a full quiet window after start, and every queue's quiet window starts at process start too. Guards start unread, so a guard hold after a start means a bad or missing reading ([policy.md](policy.md#p10-a-start-holds-startup-not-the-guards)). A job still running is seen by the next pre-check on that queue and waited out as foreign; it is never cancelled ([execute.md](execute.md#ownership)). SIGTERM: no new action; a running job keeps running server-side.
+Everything is re-derived. The lane starts when DescribeCluster first answers, which for a lane that waited for the frontend comes after the process starts ([F6](#f6-a-lane-started-during-a-frontend-outage-waits)). It holds lane actions `startup` for a full quiet window after that, and every queue's quiet window starts then too. Guards start unread, so a guard hold after a start means a bad or missing reading ([policy.md](policy.md#p10-a-start-holds-startup-not-the-guards)). A job still running is seen by the next pre-check on that queue and waited out as foreign; it is never cancelled ([execute.md](execute.md#ownership)). SIGTERM: no new action; a running job keeps running server-side.
 
 ## Accepted risks
 
@@ -224,6 +224,18 @@ Backlogs drain through `drain`, which runs jobs back to back. **Would change if*
 | Per-action write flags | More combinations to test |
 
 **Would change if** adopters want auto-merge long before auto-refresh.
+
+### F6. A lane started during a frontend outage waits
+
+`run` needs DescribeCluster before its first tick: the cluster name decides which queues are in scope ([inspect.md](inspect.md#scope)).
+
+| Option | Cost |
+|---|---|
+| **Serve `/metrics`, then ask DescribeCluster once a tick until it answers (chosen 17 Dec 2026)** | A wrong address or bad credentials no longer crash-loop the pod. It stays running, and only alert 4, `temporal_dlq_admin_errors_total{method="DescribeCluster"}` and the `admin error` log line, which names the method and the code, say why. Flags and TLS files are still checked before the wait, so those mistakes still exit at once |
+| Exit, and let Kubernetes restart the pod | Crash-loop backoff reaches 5 min, so the quiet window can start up to 5 min after the frontend answers, and nothing serves `/metrics` in between |
+| Start the lane before DescribeCluster answers | Every tick before the answer needs a path with no scope |
+
+`plan` and `drain` still fail at once: a person runs them and reads the error. **Would change if** a lane left waiting on a bad address or credentials goes unnoticed where a crash loop would have been seen; then exit after a number of failed ticks.
 
 ## Tests, in TDD order
 
