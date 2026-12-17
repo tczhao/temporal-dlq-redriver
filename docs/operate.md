@@ -29,7 +29,7 @@ The lane dials one frontend, TLS-verified unless `--insecure`, with an optional 
 | `--mode` | `dry-run` | `dry-run` or `auto` |
 | `--tick` | `30s` | One cadence for everything |
 | `--cutoff` | `6h` | Age past which a non-exempt row goes to a person |
-| `--quiet` | `10m` | No new park in the queue for this long; also the guard stability window |
+| `--quiet` | `10m` | No new park in the queue for this long; also the guard stability window and the startup hold after each start |
 | `--job-rows` | `500` | Rows per merge job |
 | `--batch-size` | `25` | Server BatchSize per job |
 | `--job-deadline` | `5m` | From the later of the job's server StartTime and our first successful Describe to CancelDLQJob |
@@ -205,6 +205,7 @@ Alert 5 names the reason; `temporal-dlq-redriver plan` shows which queue.
 | `version` | The server is outside the tested range: upgrade the lane, or set `--allow-untested-version` after reading the release notes |
 | `access` | A write was denied: fix the credentials or authorizer, then restart |
 | `job` | A foreign job holds the queue: describe workflow `manage-dlq-tasks-<queue name>` in the system namespace; let it finish or stop it yourself |
+| `startup` | The lane started less than `--quiet` ago and keeps restarting: check pod restarts and [Lane down](#lane-down). With `--quiet` over 1 h this fires after every start |
 | `read` | GetDLQTasks fails for that queue: read its front with tdbg. Three failures in a row at one min escalate it `odd` |
 | `history` | History unhealthy, or admin reads failing or slow: check the database and the history hosts |
 | `matching`, `worker` | That ring has no members: check the service |
