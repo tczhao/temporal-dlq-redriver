@@ -54,9 +54,9 @@ jobs:
           cp LICENSE dist/
       - name: release notes
         run: |
-          minor=$(sed -n 's/.*testedMinor *= *"\(.*\)"/\1/p' internal/lane/tick.go)
-          test -n "$minor"
-          echo "Tested against Temporal server v$minor.x." > notes.md
+          minors=$(sed -n 's/^var testedMinors = .*{"\(.*\)"}$/\1/p' internal/lane/tick.go | sed 's/", "/.x, v/g')
+          test -n "$minors"
+          echo "Tested against Temporal server v$minors.x." > notes.md
           cat notes.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

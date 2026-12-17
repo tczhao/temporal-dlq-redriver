@@ -19,9 +19,12 @@ func TestTheVersionGate(t *testing.T) {
 		merges  int
 		holds   []lane.Hold
 	}{
-		{"1.30.8, the tested minor: merge", "1.30.8", false, 1, nil},
-		{"1.31.0: forced dry-run, hold version", "1.31.0", false, 0, holds(transferQ, lane.HoldVersion)},
-		{"1.31.0 with --allow-untested-version: merge", "1.31.0", true, 1, nil},
+		{"1.30.8, a tested minor: merge", "1.30.8", false, 1, nil},
+		{"1.31.6, a tested minor: merge", "1.31.6", false, 1, nil},
+		{"1.32.3, a tested minor: merge", "1.32.3", false, 1, nil},
+		{"1.33.0: forced dry-run, hold version", "1.33.0", false, 0, holds(transferQ, lane.HoldVersion)},
+		{"1.33.0 with --allow-untested-version: merge", "1.33.0", true, 1, nil},
+		{"1.3.0, not 1.30: hold version", "1.3.0", false, 0, holds(transferQ, lane.HoldVersion)},
 		{"no version: unknown, hold version", "", false, 0, holds(transferQ, lane.HoldVersion)},
 	}
 	for _, c := range cases {
