@@ -2,13 +2,15 @@
 
 **For people who run their own Temporal server.** Not for Temporal Cloud, which doesn't expose the API this needs.
 
-When a Temporal history task keeps failing, the server parks it in the history-task DLQ, and nothing reads it back: the workflow hangs, even after the cluster recovers. temporal-dlq-redriver watches that DLQ and puts parked work back. Fresh rows are merged, a run that parks again gets one refresh, and old or odd rows are left for a person. It never purges.
+When a Temporal history task keeps failing, the server parks it in the history-task DLQ, and nothing reads it back. If that task was a workflow's next step or timer, the workflow hangs, even after the cluster recovers. temporal-dlq-redriver watches that DLQ and puts parked work back. Fresh rows are merged, a run that parks again gets one refresh, and old or odd rows are left for a person. It never purges.
 
 Reports from people running their own clusters:
 
-- [temporalio/temporal#12962](https://github.com/temporalio/temporal/issues/12962): tasks parked during a PostgreSQL outage stay in the DLQ until an operator recovers them. Closed as expected behaviour.
-- [temporalio/temporal#13237](https://github.com/temporalio/temporal/issues/13237): a workflow task never delivered after a History restart. The cause isn't confirmed; the advice was to check the DLQ and merge it with `tdbg`.
-- [temporalio/temporal#11402](https://github.com/temporalio/temporal/issues/11402), by this project's author: one parked timer task kept a task queue from running activities for 44 hours.
+- [17,801 parked tasks](https://community.temporal.io/t/safe-way-to-clean-up-32m-orphan-visibility-rows-left-by-9784-1-25-2-mysql/19811/7), found about a year after the last one parked, with 4,114 workflows still showing as running.
+- [Tasks parked during a PostgreSQL outage](https://github.com/temporalio/temporal/issues/12962) stay parked until an operator recovers them. Closed as expected behaviour.
+- [One parked timer](https://github.com/temporalio/temporal/issues/11402) kept a task queue from running activities for 44 hours. Reported by this project's author.
+
+A Temporal engineer's [runbook](https://github.com/tsurdilo/temporal-server-operations/blob/HEAD/observability/alerts/server/runbooks/80-history-task-dlq-stranding.md) for this is to fix the cause, then redrive the DLQ by hand. The redriver does the second part.
 
 ## See it work
 
@@ -43,7 +45,7 @@ It takes about 2 minutes once the images are pulled and built, about 6 the first
 | A task that parks again | Merge it again | One refresh, then it goes to a person |
 | Tells you | What you ask it | Metrics, logs and example alerts |
 
-You can also make parking rarer: raise `history.TaskDLQUnexpectedErrorAttempts` (default 70, about 76 minutes of failures), or turn the DLQ off with `history.TaskDLQEnabled`. Raising it helps with longer outages, and the redriver still catches what parks. With the DLQ off, nothing parks, but a task that fails with a terminal error is dropped without a record, and one that can never succeed is retried forever.
+You can also make parking rarer: raise `history.TaskDLQUnexpectedErrorAttempts` (default 70, about 76 minutes of failures), or turn the DLQ off with `history.TaskDLQEnabled`. Raising it helps with longer outages, and the redriver still catches what parks. With the DLQ off, nothing parks, but a task that fails with a terminal error is dropped for good, and one that can never succeed is retried forever.
 
 ## How it works
 
