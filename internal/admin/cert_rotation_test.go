@@ -82,9 +82,7 @@ func TestMutualTLSPresentsTheClientCertificateReadOnEachHandshake(t *testing.T) 
 		}
 	}
 	h.drop()
-	for s := cc.GetState(); s == connectivity.Ready; s = cc.GetState() {
-		cc.WaitForStateChange(t.Context(), s)
-	}
+	cc.WaitForStateChange(t.Context(), connectivity.Ready)
 	if _, err := r.DeepHealthCheck(t.Context()); err != nil {
 		t.Fatalf("call after the server dropped the connection: %v", err)
 	}
