@@ -273,7 +273,7 @@ Recomputed each tick from what was read. No "snooze": an escalation alerts until
 
 | Option | Cost |
 |---|---|
-| **Hold `access` for one quiet window from the latest denial, then try the next write (chosen 17 Dec 2026)** | While credentials stay bad, one denied write per quiet window, and `temporal_dlq_holds{reason="access"}` reads 0 for the tick that tries it |
+| **Hold `access` for one quiet window from the latest denial, then try the next write (chosen 17 Dec 2026)** | While credentials stay bad, one denied write per quiet window. `temporal_dlq_holds{reason="access"}` reads 0 for the tick that tries it, as a `job` hold does every 5 min; alert 5 relies on its 10 min `max_over_time` to bridge that tick, or its 1 h `for` restarts each time a scrape sees the 0 |
 | Hold until restart | A transient denial stops every write until a person restarts the lane |
 | Try again on the next tick | A denied write every 30 s while credentials stay bad |
 
