@@ -65,7 +65,7 @@ The wait in step 6 is a blocking wait inside one action, not a second tick rate.
 | queue | cached front: visibility_time, task type, run, odd | one GetDLQTasks and one GetNamespace |
 | queue | merge failures, and the failed job's max | 0 |
 | queue | read failures in a row at the current min | 0 |
-| queue | notBefore | none |
+| queue | notBefore, and the end of the cleanup pause | none |
 | guard | time of the last reading, and of the last bad or unknown one | process start counts as a bad one |
 | lane | time of the last `Reader` call that failed or took over 1 s | none |
 | run | repeat map: run to {merged, refreshed or refresh failed, at, each in-scope queue's last ID then, oldest visibility_time}, dropped after 24 h | lost: an accepted risk |
@@ -90,7 +90,7 @@ Raw namespace, workflow and run IDs exist only in this memory, as repeat-map key
 | From | To | Trigger |
 |---|---|---|
 | idle | waiting | ListQueues shows rows |
-| waiting | merging | front fresh or exempt, quiet 10 min, guards stable, past notBefore, Decide plans a merge |
+| waiting | merging | front fresh or exempt, quiet 10 min, guards stable, past notBefore and the cleanup pause, Decide plans a merge |
 | merging | idle or waiting | job ok; the next ListQueues shows the new min |
 | merging | waiting | job failed or cancelled, first in a row |
 | waiting or merging | blocked | the walk stops at the front (`old`, `odd`, `repeat`), a second failure in a row (`merge-failed`), or a third read failure in a row at one min (`odd`) |
