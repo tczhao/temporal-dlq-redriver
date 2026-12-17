@@ -232,7 +232,7 @@ Admin client:
 1. Non-test code never references PurgeDLQTasks, PurgeDLQMessages or AddTasks (source scan) and imports no `go.temporal.io/server` package but the proto packages (import scan).
 2. The interceptor rejects a method outside the allowlist before it leaves the process; the allowlist equals the nine wrapped methods.
 3. A server error whose message carries a workflow ID comes out as `{Method, Code}` with no message.
-4. Version gate: a `server_version` outside the range makes the client read-only; `--allow-untested-version` lifts it.
+4. Version gate, in `internal/lane`: a `server_version` outside the range makes every write hold `version`; `--allow-untested-version` lifts it.
 
 Loop, with fakes for admin and the clock:
 
