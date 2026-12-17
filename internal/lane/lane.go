@@ -171,15 +171,15 @@ type Config struct {
 }
 
 type Input struct {
-	Now          time.Time
-	Queues       []Queue
-	Repeat       map[RunKey]RepeatEntry
-	Guards       Guards
-	VersionOK    bool
-	AccessDenied bool
-	Drain        bool
-	Through      int64
-	Config       Config
+	Now        time.Time
+	Queues     []Queue
+	Repeat     map[RunKey]RepeatEntry
+	Guards     Guards
+	VersionOK  bool
+	LastDenied time.Time
+	Drain      bool
+	Through    int64
+	Config     Config
 }
 
 type ActionKind string

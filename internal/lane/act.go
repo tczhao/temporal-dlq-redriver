@@ -181,7 +181,7 @@ func (l *Lane) refresh(ctx context.Context, in Input, a Action) Result {
 func (l *Lane) deny(err error) bool {
 	switch status.Code(err) {
 	case codes.PermissionDenied, codes.Unauthenticated, codes.Unimplemented:
-		l.denied = true
+		l.denied = l.now()
 		return true
 	}
 	return false
