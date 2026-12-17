@@ -154,7 +154,7 @@ Five rules ship in `deploy/alerts/` as an example Prometheus rule file. They ass
 | 2 | Old rows | `max(temporal_dlq_escalated_rows{reason="old"}) > 0 and on () max(temporal_dlq_info{mode="auto"}) > 0` | 10m | The lane handed rows over at the cutoff. Gated on the configured mode being auto, because in dry-run every row ages into `old`; a version-forced dry-run still fires it |
 | 3 | Needs a person | `max by (reason) (temporal_dlq_escalated_rows{reason!="old"}) > 0` | 30m | `repeat`, `merge-failed` or `odd` rows |
 | 4 | Lane down | `time() - max(temporal_dlq_last_probe_timestamp_seconds) > 900 or max(up{job="temporal-dlq-redriver"}) == 0 or absent(up{job="temporal-dlq-redriver"})` | 1m | No good probe for 15 min, or the target is down or gone. A job wait is about 5 min, and just under 10 when the first successful Describe comes late, so 15 min leaves a clear margin |
-| 5 | Held | `max by (reason) (temporal_dlq_holds{reason!="quiet"}) == 1` | 1h | A hold other than `quiet` on any queue for an hour: the lane is not acting on rows it otherwise would. `version` and `access` never clear by themselves |
+| 5 | Held | `max by (reason) (temporal_dlq_holds{reason!="quiet"}) == 1` | 1h | A hold other than `quiet` on any queue for an hour: the lane is not acting on rows it otherwise would. `version` never clears by itself; `access` lifts a quiet window after the latest denied write and returns if the next write is denied too |
 
 Age counts from a task's creation or due time, so alert 2 fires no later than 6 h after a park, and earlier for tasks that retried before parking.
 
@@ -203,7 +203,7 @@ Alert 5 names the reason; `temporal-dlq-redriver plan` shows which queue.
 | Reason | Do |
 |---|---|
 | `version` | The server is outside the tested range: upgrade the lane, or set `--allow-untested-version` after reading the release notes |
-| `access` | A write was denied: fix the credentials or authorizer, then restart |
+| `access` | A write was denied in the last quiet window: fix the credentials or authorizer. The lane tries the next write a quiet window after the latest denial; no restart needed |
 | `job` | A foreign job holds the queue: describe workflow `manage-dlq-tasks-<queue name>` in the system namespace; let it finish or stop it yourself |
 | `read` | GetDLQTasks fails for that queue: read its front with tdbg. Three failures in a row at one min escalate it `odd` |
 | `history` | History unhealthy, or admin reads failing or slow: check the database and the history hosts |
@@ -212,7 +212,7 @@ Alert 5 names the reason; `temporal-dlq-redriver plan` shows which queue.
 ### Lane down
 
 1. Process or pod status and restarts.
-2. Logs: the last error code per method. Unavailable: the frontend. PermissionDenied or Unauthenticated: credentials or the authorizer (hold `access`; fix, then restart). Hold `version`: compare `temporal_dlq_info{server_version}` with the tested range.
+2. Logs: the last error code per method. Unavailable: the frontend. PermissionDenied or Unauthenticated: credentials or the authorizer (hold `access`; fix them, and the lane tries again a quiet window after the latest denial). Hold `version`: compare `temporal_dlq_info{server_version}` with the tested range.
 3. Nothing is lost while it is down: rows stay in the DLQ, and alert 1 still fires from the server's counter.
 
 ### Purge via tdbg
