@@ -150,7 +150,7 @@ Blocked is the only escalated state. It clears itself when the rows leave; there
 
 ## Restart
 
-Everything is re-derived. The lane holds lane actions `startup` for a full quiet window after start, and every queue's quiet window starts at process start too. Guards start unread, so a guard hold after a start means a bad or missing reading ([policy.md](policy.md#p9-a-start-holds-startup-not-the-guards)). A job still running is seen by the next pre-check on that queue and waited out as foreign; it is never cancelled ([execute.md](execute.md#ownership)). SIGTERM: no new action; a running job keeps running server-side.
+Everything is re-derived. The lane holds lane actions `startup` for a full quiet window after start, and every queue's quiet window starts at process start too. Guards start unread, so a guard hold after a start means a bad or missing reading ([policy.md](policy.md#p10-a-start-holds-startup-not-the-guards)). A job still running is seen by the next pre-check on that queue and waited out as foreign; it is never cancelled ([execute.md](execute.md#ownership)). SIGTERM: no new action; a running job keeps running server-side.
 
 ## Accepted risks
 
