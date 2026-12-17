@@ -18,6 +18,7 @@ The lane dials one frontend, TLS-verified unless `--insecure`, with an optional 
 | `--insecure` | Plaintext. The only way to turn TLS off |
 
 - **Secure by default.** TLS verification is on unless `--insecure`; there is no flag that keeps TLS but skips verification. `--token-file` together with `--insecure` is refused, so a bearer token never travels in plaintext.
+- **Rotation.** The client key pair is read at start, so a pair that does not load stops the lane there. It is read again on every TLS handshake, so a rotated certificate is presented from the next connection (`internal/admin/admin.go:88-99`). The frontend closes each connection after `frontend.keepAliveMaxConnectionAge`, 5 min by default (v1.30.8 `service/frontend/fx.go:235`, `common/dynamicconfig/constants.go:838-840`). A pair that stops loading after start, such as a file renamed in the Secret, fails every new connection: calls fail Unavailable and alert 4 fires, until the files load again. Write the cert and key together, as a Secret volume does. The token file is read on every call (`admin.go:117-123`). The CA bundle is read once at start: a new CA needs a restart.
 - **Permission.** Every AdminService method has cluster scope and admin access (`common/api/metadata.go:210-211`). With the default authorizer that means a system admin claim (`common/authorization/default_authorizer.go:47-61`). All nine of the lane's methods are AdminService.
 - **What limits the lane.** An admin claim allows every AdminService method, purge included. The limit is in code: the `Reader` and `Writer` split, no purge or AddTasks symbol, the allowlist interceptor, and no `Writer` in dry-run ([flow.md](flow.md#admin-client)).
 - **Temporal Cloud** is unsupported: it exposes no AdminService.
@@ -213,7 +214,7 @@ Alert 5 names the reason. The running lane logs a `hold` line with `task_categor
 ### Lane down
 
 1. Process or pod status and restarts.
-2. Logs: the last error code per method. Unavailable: the frontend. PermissionDenied or Unauthenticated: credentials or the authorizer (hold `access`; fix them, and the lane tries again a quiet window after the latest denial). Hold `version`: compare `temporal_dlq_info{server_version}` with the tested range.
+2. Logs: the last error code per method. Unavailable: the frontend, or a client key pair that no longer loads ([Connection](#connection), Rotation). PermissionDenied or Unauthenticated: credentials or the authorizer (hold `access`; fix them, and the lane tries again a quiet window after the latest denial). Hold `version`: compare `temporal_dlq_info{server_version}` with the tested range.
 3. Nothing is lost while it is down: rows stay in the DLQ, and alert 1 still fires from the server's counter.
 
 ### Purge via tdbg
