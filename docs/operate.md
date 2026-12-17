@@ -213,7 +213,7 @@ Alert 5 names the reason; `temporal-dlq-redriver plan` shows which queue.
 ### Lane down
 
 1. Process or pod status and restarts.
-2. Logs: the last error code per method. Unavailable: the frontend. PermissionDenied or Unauthenticated: credentials or the authorizer (hold `access`; fix, then restart). Hold `version`: compare `temporal_dlq_info{server_version}` with the tested range.
+2. Logs: the last error code per method. Unavailable: the frontend, or a client key pair that no longer loads ([Connection](#connection), Rotation). PermissionDenied or Unauthenticated: credentials or the authorizer (hold `access`; fix, then restart). Hold `version`: compare `temporal_dlq_info{server_version}` with the tested range.
 3. Nothing is lost while it is down: rows stay in the DLQ, and alert 1 still fires from the server's counter.
 
 ### Purge via tdbg
