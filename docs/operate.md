@@ -128,7 +128,7 @@ Prometheus `/metrics` on port 9090 (`--metrics-addr`, default `:9090`).
 | `temporal_dlq_rows` | gauge | `task_category` |
 | `temporal_dlq_oldest_age_seconds` | gauge | `task_category` |
 | `temporal_dlq_escalated_rows` | gauge | `reason`: old, repeat, merge-failed, odd |
-| `temporal_dlq_holds` | gauge, 1 or 0 | `reason`: version, access, job, quiet, read, history, matching, worker |
+| `temporal_dlq_holds` | gauge, 1 or 0 | `reason`: version, access, job, quiet, startup, read, history, matching, worker |
 | `temporal_dlq_job_rows` | gauge | `task_category`: transfer, timer, visibility |
 | `temporal_dlq_job_merged_rows` | gauge | `task_category`: transfer, timer, visibility |
 | `temporal_dlq_actions_total` | counter | `action`: merge, refresh; `result`: ok, failed, cancelled, gone |

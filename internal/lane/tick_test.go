@@ -249,7 +249,7 @@ func TestAFailedPreCheckHoldsWithoutCountingAFailure(t *testing.T) {
 	}
 }
 
-// execute.md:85: "| `ok` | Each run with rows in `[Min, Max]` and no live repeat entry gets `{merged, ...}`"; policy.md:114, R2: a run that parks again in transfer after our merge is refreshed; execute.md:229, test 4.
+// execute.md:85: "| `ok` | Each run with rows in `[Min, Max]` and no live repeat entry gets `{merged, ...}`"; policy.md:115, R2: a run that parks again in transfer after our merge is refreshed; execute.md:229, test 4.
 func TestACompletedJobIsOKAndItsRunsAreRemembered(t *testing.T) {
 	l, f := reparked(t)
 	r := tick(t, l, f, 0)
@@ -538,7 +538,7 @@ func TestAtMostOneActionPerTick(t *testing.T) {
 	}
 }
 
-// inspect.md:36: "Any other `Reader` call that fails or takes over 1 s ... holds lane actions for 10 min"; policy.md:133.
+// inspect.md:36: "Any other `Reader` call that fails or takes over 1 s ... holds lane actions for 10 min"; policy.md:134.
 func TestASlowReadHoldsLaneActionsForTheQuietWindow(t *testing.T) {
 	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
 	l := auto(f)

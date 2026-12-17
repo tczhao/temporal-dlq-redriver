@@ -17,7 +17,7 @@ Every 30 s one tick reads the DLQ, runs a pure `Decide`, and takes at most one a
 | `internal/telemetry` | metrics and the field-allowlist logger | labels outside closed sets |
 | `cmd/temporal-dlq-redriver` | `run` (the loop), `plan` (one read-only pass, printed), `drain` (a person's foreground merge, [execute.md](execute.md#drain)) | |
 
-`plan` has no history, so holds that need one (quiet window, guard stability) show as holds.
+`plan` has no history, so holds that need one (quiet window, startup) show as holds.
 
 ## One tick
 
@@ -66,7 +66,7 @@ The wait in step 6 is a blocking wait inside one action, not a second tick rate.
 | queue | merge failures, and the failed job's max | 0 |
 | queue | read failures in a row at the current min | 0 |
 | queue | notBefore | none |
-| guard | time of the last reading, and of the last bad or unknown one | process start counts as a bad one |
+| guard | time of the last reading, and of the last bad or unknown one | unread; `startup` holds lane actions for one quiet window from process start |
 | lane | time of the last `Reader` call that failed or took over 1 s | none |
 | run | repeat map: run to {merged, refreshed or refresh failed, at, each in-scope queue's last ID then, oldest visibility_time}, dropped after 24 h | lost: an accepted risk |
 | lane | running job: token, max ID, deadline | the next pre-check on that queue sees the job running |
@@ -150,7 +150,7 @@ Blocked is the only escalated state. It clears itself when the rows leave; there
 
 ## Restart
 
-Everything is re-derived. Guards count the start time as the last bad reading, so the lane waits a full quiet window after start, and every queue's quiet window starts at process start too. A job still running is seen by the next pre-check on that queue and waited out as foreign; it is never cancelled ([execute.md](execute.md#ownership)). SIGTERM: no new action; a running job keeps running server-side.
+Everything is re-derived. The lane holds lane actions `startup` for a full quiet window after start, and every queue's quiet window starts at process start too. Guards start unread, so a guard hold after a start means a bad or missing reading ([policy.md](policy.md#p9-a-start-holds-startup-not-the-guards)). A job still running is seen by the next pre-check on that queue and waited out as foreign; it is never cancelled ([execute.md](execute.md#ownership)). SIGTERM: no new action; a running job keeps running server-side.
 
 ## Accepted risks
 

@@ -8,7 +8,7 @@ import (
 	"github.com/tczhao/temporal-dlq-redriver/internal/lane"
 )
 
-// policy.md:62: "| `startup` | `Now - Started < Quiet`: the lane has not yet watched the guards for a full quiet window | lane actions in that queue |".
+// policy.md:73: "| `startup` | `Now - Started < Quiet`: the lane has not yet watched the guards for a full quiet window | lane actions in that queue |".
 func TestDecideStartup(t *testing.T) {
 	check(t, []decideCase{
 		{
@@ -45,7 +45,7 @@ func TestAFreshLaneOnAHealthyClusterHoldsQuietAndStartupOnly(t *testing.T) {
 	}
 }
 
-// flow.md:153: a guard read bad after a start still holds lane actions for its own quiet window, past the startup hold.
+// policy.md:134: "After a start the guards are unread, not bad: a guard hold means a bad, missing or recent bad reading"; a bad reading during startup holds past it.
 func TestABadGuardReadingAfterAStartHoldsPastStartup(t *testing.T) {
 	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
 	l := dryRun(f)

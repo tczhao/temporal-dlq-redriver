@@ -114,7 +114,7 @@ flowchart TD
 sequenceDiagram
   participant L as Lane, restarted
   participant F as Frontend
-  Note over L: Memory empty. Start time counts as the last bad guard reading
+  Note over L: Memory empty. Guards unread: startup holds lane actions
   alt Chosen: re-derive from Temporal
     L->>F: ListQueues
     F-->>L: min per queue: drain progress
