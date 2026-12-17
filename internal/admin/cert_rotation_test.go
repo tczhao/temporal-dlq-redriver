@@ -12,8 +12,10 @@ import (
 
 	"github.com/tczhao/temporal-dlq-redriver/internal/admin"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 )
 
 // handshakes records the client certificate each server handshake is
@@ -89,6 +91,40 @@ func TestMutualTLSPresentsTheClientCertificateReadOnEachHandshake(t *testing.T) 
 
 	if got, want := h.presented(), []string{"lane-a.test", "lane-b.test"}; !slices.Equal(got, want) {
 		t.Errorf("client certificates presented = %q, want %q", got, want)
+	}
+}
+
+func TestAClientCertificateThatStopsLoadingFailsTheNextConnection(t *testing.T) {
+	ca := newAuthority(t)
+	pool := x509.NewCertPool()
+	pool.AddCert(ca.cert)
+	h := &handshakes{TransportCredentials: credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{ca.issue(t, x509.ExtKeyUsageServerAuth, "frontend.test")},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    pool,
+	})}
+	lis := serve(t, healthy(), grpc.Creds(h))
+	certFile, keyFile := writeKeyPair(t, ca.issue(t, x509.ExtKeyUsageClientAuth, "lane.test"))
+	cc := dial(t, lis, admin.Options{
+		TLSCA:         writeFile(t, "ca.pem", ca.pem()),
+		TLSCert:       certFile,
+		TLSKey:        keyFile,
+		TLSServerName: "frontend.test",
+	})
+	r := admin.NewReader(cc)
+
+	if _, err := r.DeepHealthCheck(t.Context()); err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	if err := os.WriteFile(keyFile, []byte("not a key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.drop()
+	cc.WaitForStateChange(t.Context(), connectivity.Ready)
+	_, err := r.DeepHealthCheck(t.Context())
+
+	if status.Code(err) != codes.Unavailable {
+		t.Errorf("code = %v, want Unavailable from a handshake whose key pair does not load", status.Code(err))
 	}
 }
 
