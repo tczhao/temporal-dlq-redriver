@@ -5,7 +5,7 @@ name: dlq-e2e
 # "SaveClusterMetadata operation encountered concurrent write") and come back
 # to find it saved.
 x-temporal: &temporal
-  image: temporalio/server:1.30.8@sha256:54c59485b185ad787061f9a2ed72bd31c8efeae2d4144c61f22873df52c3c781
+  image: temporalio/server:${TEMPORAL_SERVER:-1.32.3@sha256:58396de462cc6bba5fc9590412ca1a1e7a112f2a1ae048b1db93b0ca5d8aa3a3}
   restart: on-failure
   depends_on:
     schema:
@@ -42,7 +42,7 @@ services:
       - "127.0.0.1:8474:8474"
 
   schema:
-    image: temporalio/admin-tools:1.30.8@sha256:22d417fd0d541da6b18486912a546b3203f516f0bf9f8b2f27611506fca2507c
+    image: temporalio/admin-tools:${TEMPORAL_ADMIN_TOOLS:-1.32.3@sha256:3543f8b37ea077e2a220e56644ddb87024ad1b4311d217de57faed0b49ef40d5}
     depends_on:
       postgres:
         condition: service_healthy
@@ -51,7 +51,7 @@ services:
     command: ["sh", "/schema.sh"]
 
   admin-tools:
-    image: temporalio/admin-tools:1.30.8@sha256:22d417fd0d541da6b18486912a546b3203f516f0bf9f8b2f27611506fca2507c
+    image: temporalio/admin-tools:${TEMPORAL_ADMIN_TOOLS:-1.32.3@sha256:3543f8b37ea077e2a220e56644ddb87024ad1b4311d217de57faed0b49ef40d5}
 
   frontend:
     <<: *temporal

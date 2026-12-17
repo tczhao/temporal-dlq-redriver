@@ -54,6 +54,8 @@ var (
 	reader   *admin.Reader
 	cluster  string
 	transfer string
+	// serverVersion is what DescribeCluster reports for the server under test.
+	serverVersion string
 )
 
 func TestMain(m *testing.M) {
@@ -86,6 +88,9 @@ func setup(m *testing.M) (int, error) {
 	if err := retry(3*time.Minute, healthy); err != nil {
 		return 0, err
 	}
+	if want, _, _ := strings.Cut(os.Getenv("TEMPORAL_SERVER"), "@"); want != "" && want != serverVersion {
+		return 0, fmt.Errorf("the server is %s, want TEMPORAL_SERVER's %s", serverVersion, want)
+	}
 	if err := register(); err != nil {
 		return 0, err
 	}
@@ -112,7 +117,7 @@ func healthy() error {
 	if !serving {
 		return errors.New("history is not serving")
 	}
-	cluster, transfer = c.Name, lane.QueueName(lane.Transfer, c.Name)
+	cluster, transfer, serverVersion = c.Name, lane.QueueName(lane.Transfer, c.Name), c.ServerVersion
 	if err := polled(); err != nil {
 		return err
 	}

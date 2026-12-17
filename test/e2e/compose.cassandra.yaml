@@ -23,7 +23,7 @@ services:
       retries: 60
 
   cassandra-schema:
-    image: temporalio/admin-tools:1.30.8@sha256:22d417fd0d541da6b18486912a546b3203f516f0bf9f8b2f27611506fca2507c
+    image: temporalio/admin-tools:${TEMPORAL_ADMIN_TOOLS:-1.32.3@sha256:3543f8b37ea077e2a220e56644ddb87024ad1b4311d217de57faed0b49ef40d5}
     depends_on:
       cassandra:
         condition: service_healthy
