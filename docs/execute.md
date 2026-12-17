@@ -86,7 +86,7 @@ The `result` label values are listed once, in [operate.md](operate.md#what-the-l
 |---|---|
 | `ok` | Each run with rows in `[Min, Max]` and no live repeat entry gets `{merged, now, Last of every in-scope queue, OldestDue}`, `OldestDue` being its oldest visibility_time in the range. A live entry is never overwritten, and its `At` and `Last` never move. Failures reset to 0 |
 | `failed`, `cancelled` | `Failures + 1`, `FailedMax = Max`, except a cancel on a bad G1 reading, which counts nothing. Two in a row: policy escalates `merge-failed` until min passes `FailedMax`, which resets failures |
-| Any, with `Cleanup` | `NotBefore = +5 min` (`--cleanup-pause`) |
+| Any, with `Cleanup` | `PaceUntil = +5 min` (`--cleanup-pause`): the queue holds `pace`, not `job` |
 
 **How success is verified.** The job reports COMPLETED up to our max, and the next ListQueues shows min past it. Whether each workflow then made progress is not observed; a run that fails again re-parks, and the repeat rules take it from there.
 
@@ -96,7 +96,7 @@ The server has no rate limit on merge. Ours:
 
 - One action at a time per instance, at most one per tick.
 - Guards are checked before every job and every 30 s during it; a bad G1 reading cancels it. A `Reader` call that fails or takes over 1 s holds lane actions for 10 min.
-- At most 500 rows a job and at most 100 cleanup rows, a cleanup job followed by 5 min of `NotBefore`. Lane merges move at most about 500 rows a tick; cleanup rows about 1,100 an hour.
+- At most 500 rows a job and at most 100 cleanup rows, a cleanup job followed by 5 min of `pace`. Lane merges move at most about 500 rows a tick; cleanup rows about 1,100 an hour.
 
 ## Refresh
 
@@ -106,7 +106,7 @@ The server has no rate limit on merge. Ours:
 | Call | `RefreshWorkflowTasks{NamespaceId, Execution{WorkflowId, RunId}}`, archetype empty (defaults to workflow, `admin_handler.go:2349-2360`), 10 s deadline. One attempt per run |
 | OK | `{refreshed, now, Last of every in-scope queue, OldestDue carried over}` replaces the run's entry |
 | NotFound | This tick's GetNamespace found the namespace, so the run is gone: recorded as refreshed, result `gone`, so its rows merge with the queue; the server drops them as invalid (`executable.go:402-427`). A missing namespace never gets here: its rows are `odd` |
-| PermissionDenied, Unauthenticated, Unimplemented | Something refuses the lane, not the run. Hold `access` until restart; counted in `temporal_dlq_admin_errors_total`; no per-run effect. The same holds for these codes from any write |
+| PermissionDenied, Unauthenticated, Unimplemented | Something refuses the lane, not the run. Hold `access` for one quiet window from the latest denial, then try again; counted in `temporal_dlq_admin_errors_total`; no per-run effect. The same holds for these codes from any write |
 | Any other error | The one attempt is spent: `{refresh-failed, now, Last, OldestDue}`; the walk stops at the run, `repeat` |
 
 Refresh does nothing to the DLQ: the run's rows stay and merge later at any age ([policy.md](policy.md#refresh-and-merge)).
@@ -124,7 +124,7 @@ temporal-dlq-redriver drain --category <id> --through <message-id> --write    me
 - **Jobs.** Before each job drain reads the range like the lane: `Max = min(through, Last, the 500th row read)`, stopping before the 101st cleanup row and before any odd row. 500-row jobs at BatchSize 25, back to back, each with the ownership pre-check, waited for and cancelled at the deadline like the lane's. G1, G3 and G4 are checked before each job; a bad one stops the drain with its reason.
 - **Odd rows.** An odd row ends the drain, reported with its message ID and task type.
 - **Foreign jobs.** A running job is waited out, re-checked every 5 min, without counting a failure.
-- **Cleanup pacing.** A job holding cleanup rows stops before the 101st and is followed by 5 min.
+- **Cleanup pacing.** A job holding cleanup rows stops before the 101st and is followed by 5 min of `pace`, which drain sleeps out without a `waiting` line.
 - **The person decided.** Drain ignores the cutoff, the quiet window and guard stability.
 - **Re-runnable.** Min is its progress: interrupt it at any point and run it again. A job left running by the interrupted run is foreign to the new one and waited out.
 - **In-scope queues only.** Other queues are tdbg work.
@@ -240,8 +240,8 @@ Through the public act step and `drain`, with a fake `Writer`, a fake `Reader` a
 8. Describe never answers: no cancel; `failed`; `NotBefore` 5 min ahead.
 9. `Canceled=false` with Describe failing: `ok` when the next ListQueues shows min past `Max`, `failed` otherwise.
 10. FAILED twice in a row leads to `merge-failed` in `Decide`; min past `FailedMax` resets failures.
-11. A job with `Cleanup` ends `ok`, `failed` or `cancelled`: `NotBefore` 5 min ahead each time.
-12. Refresh: OK records `refreshed`; NotFound records `refreshed` with result `gone`; Unavailable records `refresh-failed`; PermissionDenied, Unauthenticated or Unimplemented sets the `access` hold, counts an admin error and records nothing.
+11. A job with `Cleanup` ends `ok`, `failed` or `cancelled`: `PaceUntil` 5 min ahead each time, held `pace`, not `job`.
+12. Refresh: OK records `refreshed`; NotFound records `refreshed` with result `gone`; Unavailable records `refresh-failed`; PermissionDenied, Unauthenticated or Unimplemented sets the `access` hold for one quiet window, counts an admin error and records nothing; a write still denied after the window holds again.
 13. Drain without `--write`: no `Writer`; reads at most 10 pages of 100; prints the plan. With `--write`: `--through` above last is clamped; jobs with `Max = min(through, Last, the 500th row read)`; a job stops before the 101st cleanup row and is followed by 5 min; an odd row ends the drain and is reported; a foreign job is waited out with no failure counted; a bad guard between jobs stops it; it ends once min passes `through`.
 14. Drain re-run after an interrupt starts at the new min; the job left running is waited out as foreign.
 15. No raw ID in any log line or error, refresh failures included.

@@ -132,6 +132,7 @@ temporal_dlq_escalated_rows{reason="odd"} 7
 temporal_dlq_holds{reason="version"} 1
 temporal_dlq_holds{reason="access"} 0
 temporal_dlq_holds{reason="job"} 0
+temporal_dlq_holds{reason="pace"} 0
 temporal_dlq_holds{reason="quiet"} 0
 temporal_dlq_holds{reason="startup"} 0
 temporal_dlq_holds{reason="read"} 0

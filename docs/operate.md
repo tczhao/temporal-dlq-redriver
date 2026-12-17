@@ -29,12 +29,12 @@ The lane dials one frontend, TLS-verified unless `--insecure`, with an optional 
 | `--mode` | `dry-run` | `dry-run` or `auto` |
 | `--tick` | `30s` | One cadence for everything |
 | `--cutoff` | `6h` | Age past which a non-exempt row goes to a person |
-| `--quiet` | `10m` | No new park in the queue for this long; also the guard stability window and the startup hold after each start |
+| `--quiet` | `10m` | No new park in the queue for this long; also the guard stability window, the startup hold after each start and the access hold after a denied write |
 | `--job-rows` | `500` | Rows per merge job |
 | `--batch-size` | `25` | Server BatchSize per job |
 | `--job-deadline` | `5m` | From the later of the job's server StartTime and our first successful Describe to CancelDLQJob |
 | `--cleanup-rows` | `100` | Most `DELETE_HISTORY_EVENT` rows per job |
-| `--cleanup-pause` | `5m` | `NotBefore` after a job holding such rows, whatever its outcome |
+| `--cleanup-pause` | `5m` | Hold `pace` this long after a job holding such rows, whatever its outcome |
 | `--repeat-window` | `24h` | How long after our action a park counts as a repeat |
 | `--slow-read` | `1s` | A `Reader` call slower than this holds lane actions for the quiet window |
 | `--poll` | `5s` | DescribeDLQJob interval while a job runs |
@@ -128,7 +128,7 @@ Prometheus `/metrics` on port 9090 (`--metrics-addr`, default `:9090`).
 | `temporal_dlq_rows` | gauge | `task_category` |
 | `temporal_dlq_oldest_age_seconds` | gauge | `task_category` |
 | `temporal_dlq_escalated_rows` | gauge | `reason`: old, repeat, merge-failed, odd |
-| `temporal_dlq_holds` | gauge, 1 or 0 | `reason`: version, access, job, quiet, startup, read, history, matching, worker |
+| `temporal_dlq_holds` | gauge, 1 or 0 | `reason`: version, access, job, pace, quiet, startup, read, history, matching, worker |
 | `temporal_dlq_job_rows` | gauge | `task_category`: transfer, timer, visibility |
 | `temporal_dlq_job_merged_rows` | gauge | `task_category`: transfer, timer, visibility |
 | `temporal_dlq_actions_total` | counter | `action`: merge, refresh; `result`: ok, failed, cancelled, gone |
@@ -154,7 +154,7 @@ Five rules ship in `deploy/alerts/` as an example Prometheus rule file. They ass
 | 2 | Old rows | `max(temporal_dlq_escalated_rows{reason="old"}) > 0 and on () max(temporal_dlq_info{mode="auto"}) > 0` | 10m | The lane handed rows over at the cutoff. Gated on the configured mode being auto, because in dry-run every row ages into `old`; a version-forced dry-run still fires it |
 | 3 | Needs a person | `max by (reason) (temporal_dlq_escalated_rows{reason!="old"}) > 0` | 30m | `repeat`, `merge-failed` or `odd` rows |
 | 4 | Lane down | `time() - max(temporal_dlq_last_probe_timestamp_seconds) > 900 or max(up{job="temporal-dlq-redriver"}) == 0 or absent(up{job="temporal-dlq-redriver"})` | 1m | No good probe for 15 min, or the target is down or gone. A job wait is about 5 min, and just under 10 when the first successful Describe comes late, so 15 min leaves a clear margin |
-| 5 | Held | `max by (reason) (temporal_dlq_holds{reason!="quiet"}) == 1` | 1h | A hold other than `quiet` on any queue for an hour: the lane is not acting on rows it otherwise would. `version` and `access` never clear by themselves |
+| 5 | Held | `max by (reason) (max_over_time(temporal_dlq_holds{reason!~"quiet\|pace"}[10m])) == 1` | 1h | A hold other than `quiet` or `pace` on any queue for an hour: the lane is not acting on rows it otherwise would. `version` never clears by itself. `access` lifts a quiet window after the latest denied write and returns if the next write is denied too, reading 0 for the one tick that tries it. A `job` hold reads 0 for one tick every 5 min, because the lane publishes the plan it made before re-checking the job and moving `NotBefore` (`internal/lane/tick.go:108-121`, `internal/lane/act.go:49-51`); the 10 min max bridges that tick, and the one `access` reads 0. `pace`, the lane's own cleanup pause (`internal/lane/act.go:52-54`), has the same shape for as long as a cleanup backlog drains, about 1,100 rows an hour, and is the lane acting, so it is left out. The 10 min max costs 10 min at both ends: a hold that lasted between 50 and 60 min fires the alert at the hour, after the hold has cleared, and the alert resolves up to 10 min after a hold clears |
 
 Age counts from a task's creation or due time, so alert 2 fires no later than 6 h after a park, and earlier for tasks that retried before parking.
 
@@ -198,14 +198,14 @@ Drain moves about 1,000 to 3,000 rows a minute (estimate); cleanup rows about 1,
 
 ### A long hold
 
-Alert 5 names the reason; `temporal-dlq-redriver plan` shows which queue.
+Alert 5 names the reason. The running lane logs a `hold` line with `task_category` and `reason` each time a hold starts (`internal/telemetry/telemetry.go:229-230`), and its `/metrics` shows whether the hold is still on (`temporal_dlq_holds{reason}`). `temporal-dlq-redriver plan` shows `version` and `read` as the lane sees them; for every other reason, `/metrics` is the check. `plan` starts a fresh lane with no `Writer` (`cmd/temporal-dlq-redriver/main.go:193-198`): its other holds are those of a lane that has just started, and it never shows `job`, `access` or `pace`, which come only from a write's answer, because its act step returns before the ownership pre-check (`internal/lane/act.go:25-27`). The alert can fire, or keep firing, up to 10 min after a hold clears; once `temporal_dlq_holds` reads 0 for the reason, the alert resolves by itself.
 
 | Reason | Do |
 |---|---|
 | `version` | The server is outside the tested range: upgrade the lane, or set `--allow-untested-version` after reading the release notes |
-| `access` | A write was denied: fix the credentials or authorizer, then restart |
-| `job` | A foreign job holds the queue: describe workflow `manage-dlq-tasks-<queue name>` in the system namespace; let it finish or stop it yourself |
-| `startup` | The lane started less than `--quiet` ago and keeps restarting: check pod restarts and [Lane down](#lane-down). With `--quiet` over 1 h this fires after every start |
+| `access` | A write was denied in the last quiet window: fix the credentials or authorizer. The lane tries the next write a quiet window after the latest denial; no restart needed |
+| `job` | A foreign job holds the queue, or the ownership pre-check keeps failing: describe workflow `manage-dlq-tasks-<queue name>` in the system namespace; let a running job finish or stop it yourself. Cleanup pacing holds `pace`, not `job` |
+| `startup` | The lane started less than `--quiet` ago and keeps restarting: check pod restarts and [Lane down](#lane-down). With `--quiet` over about 50 min this fires after every start |
 | `read` | GetDLQTasks fails for that queue: read its front with tdbg. Three failures in a row at one min escalate it `odd` |
 | `history` | History unhealthy, or admin reads failing or slow: check the database and the history hosts |
 | `matching`, `worker` | That ring has no members: check the service |
@@ -213,7 +213,7 @@ Alert 5 names the reason; `temporal-dlq-redriver plan` shows which queue.
 ### Lane down
 
 1. Process or pod status and restarts.
-2. Logs: the last error code per method. Unavailable: the frontend. PermissionDenied or Unauthenticated: credentials or the authorizer (hold `access`; fix, then restart). Hold `version`: compare `temporal_dlq_info{server_version}` with the tested range.
+2. Logs: the last error code per method. Unavailable: the frontend. PermissionDenied or Unauthenticated: credentials or the authorizer (hold `access`; fix them, and the lane tries again a quiet window after the latest denial). Hold `version`: compare `temporal_dlq_info{server_version}` with the tested range.
 3. Nothing is lost while it is down: rows stay in the DLQ, and alert 1 still fires from the server's counter.
 
 ### Purge via tdbg
@@ -322,6 +322,18 @@ Not expected to change: it is a security default.
 
 **Would change if** a restart bug appears that only a deterministic kill reproduces.
 
+### O5. Alert 5 leaves out the lane's own cleanup pacing
+
+| Option | Cost |
+|---|---|
+| **Cleanup pacing holds `pace`, a reason of its own, and alert 5 leaves it out (chosen)** | One more `reason` value on `temporal_dlq_holds`; alert 5 no longer sees cleanup pacing |
+| Keep `job` for cleanup pacing, and have alert 5 skip a hold while the lane has merged in the last 10 min | `temporal_dlq_holds` and `temporal_dlq_actions_total` don't name the queue, so a queue stuck behind a foreign job goes unalerted while another queue merges |
+| Keep `job` and document the page | A known false positive: alert 5 pages about an hour into every cleanup backlog in auto |
+
+In auto a cleanup backlog drains at about 1,100 rows an hour, for hours, and its hold reads 1 between merges and 0 on each merge tick (`internal/lane/act.go:52-54`): the shape that alert 5's 10 min max bridges for a foreign job, while the lane acts as designed. Owner decision, 17 Dec 2026.
+
+**Would change if** `temporal_dlq_holds` and `temporal_dlq_actions_total` gain a `task_category` label, so a rule can tell a queue that merges from one that is stuck.
+
 ## Tests, in TDD order
 
 Telemetry, through the public publish function:
@@ -331,7 +343,7 @@ Telemetry, through the public publish function:
 3. A cleared escalation or hold drops its gauge to 0 rather than going stale.
 4. The probe timestamp moves only on a successful ListQueues.
 
-Alert rules: `promtool test rules` with synthetic series; each of the five fires and resolves; alert 1 under both counter names, and not for an `outbound` park; alert 5 not for `quiet`.
+Alert rules: `promtool test rules` with synthetic series, in `deploy/alerts/test/`, run by CI. It covers alert 5: a `job` hold with one-tick gaps fires and resolves, a steady hold fires after 1 h, and neither `quiet` nor a cleanup backlog's `pace` ever fires. Alerts 1 to 4 have no rule test; each should fire and resolve, alert 1 under both counter names and not for an `outbound` park.
 
 Chart: `helm template` renders one replica, Recreate, `automountServiceAccountToken: false`, and no Role, RoleBinding or Secret.
 

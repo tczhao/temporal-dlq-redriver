@@ -65,7 +65,7 @@ The wait in step 6 is a blocking wait inside one action, not a second tick rate.
 | queue | cached front: visibility_time, task type, run, odd | one GetDLQTasks and one GetNamespace |
 | queue | merge failures, and the failed job's max | 0 |
 | queue | read failures in a row at the current min | 0 |
-| queue | notBefore | none |
+| queue | notBefore, and the end of the cleanup pause | none |
 | guard | time of the last reading, and of the last bad or unknown one | unread; `startup` holds lane actions for one quiet window from process start |
 | lane | time of the last `Reader` call that failed or took over 1 s | none |
 | run | repeat map: run to {merged, refreshed or refresh failed, at, each in-scope queue's last ID then, oldest visibility_time}, dropped after 24 h | lost: an accepted risk |
@@ -90,7 +90,7 @@ Raw namespace, workflow and run IDs exist only in this memory, as repeat-map key
 | From | To | Trigger |
 |---|---|---|
 | idle | waiting | ListQueues shows rows |
-| waiting | merging | front fresh or exempt, quiet 10 min, guards stable, past notBefore, Decide plans a merge |
+| waiting | merging | front fresh or exempt, quiet 10 min, guards stable, past notBefore and the cleanup pause, Decide plans a merge |
 | merging | idle or waiting | job ok; the next ListQueues shows the new min |
 | merging | waiting | job failed or cancelled, first in a row |
 | waiting or merging | blocked | the walk stops at the front (`old`, `odd`, `repeat`), a second failure in a row (`merge-failed`), or a third read failure in a row at one min (`odd`) |
@@ -143,7 +143,7 @@ Blocked is the only escalated state. It clears itself when the rows leave; there
 | A person's tdbg merge or purge on the same queue | Our pre-check sees it RUNNING, even a tdbg merge whose default max equals ours | Foreign: wait it out with notBefore +5 min, never cancel |
 | A namespace deleted with rows still parked | AddTasks fails NotFound, which fails any job that covers those rows ([inspect.md](inspect.md#what-the-server-gives-us)) | GetNamespace marks the rows `odd` before any merge; a person purges them |
 | A queue that can't be read | GetDLQTasks fails, for example on an undecodable row | Hold `read` on that queue only; three failures in a row at one min escalate it `odd` |
-| A write denied: PermissionDenied, Unauthenticated, Unimplemented | Hold `access` until restart; counted in `temporal_dlq_admin_errors_total` | Fix the credentials or authorizer, restart |
+| A write denied: PermissionDenied, Unauthenticated, Unimplemented | Hold `access` for one quiet window from the latest denial, then try the next write; counted in `temporal_dlq_admin_errors_total` | Fix the credentials or authorizer; no restart needed |
 | Server version outside the tested range | Hold `version`: dry-run | Upgrade the lane, or `--allow-untested-version` |
 | Two instances | Each can run a job on a different queue; the server allows one job per queue, and refresh is idempotent | An accepted risk, below |
 | Metrics backend | No alerts; the lane is unaffected | |

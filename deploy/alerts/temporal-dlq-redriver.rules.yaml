@@ -30,7 +30,7 @@ groups:
         annotations:
           summary: Lane down
       - alert: TemporalDLQHeld
-        expr: max by (reason) (temporal_dlq_holds{reason!="quiet"}) == 1
+        expr: max by (reason) (max_over_time(temporal_dlq_holds{reason!~"quiet|pace"}[10m])) == 1
         for: 1h
         labels:
           severity: warning
