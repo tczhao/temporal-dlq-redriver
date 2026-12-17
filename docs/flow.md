@@ -60,13 +60,13 @@ The wait in step 6 is a blocking wait inside one action, not a second tick rate.
 
 | Scope | Field | After a restart |
 |---|---|---|
-| queue | last ID, and when it last moved (quiet window) | from the first ListQueues; "moved" starts at process start |
+| queue | last ID, and when it last moved (quiet window) | from the first ListQueues; "moved" starts when the lane starts, at the first DescribeCluster that answers ([F6](#f6-a-lane-started-during-a-frontend-outage-waits)) |
 | queue | min ID | ListQueues |
 | queue | cached front: visibility_time, task type, run, odd | one GetDLQTasks and one GetNamespace |
 | queue | merge failures, and the failed job's max | 0 |
 | queue | read failures in a row at the current min | 0 |
 | queue | notBefore | none |
-| guard | time of the last reading, and of the last bad or unknown one | process start counts as a bad one |
+| guard | time of the last reading, and of the last bad or unknown one | the lane's start counts as a bad one ([F6](#f6-a-lane-started-during-a-frontend-outage-waits)) |
 | lane | time of the last `Reader` call that failed or took over 1 s | none |
 | run | repeat map: run to {merged, refreshed or refresh failed, at, each in-scope queue's last ID then, oldest visibility_time}, dropped after 24 h | lost: an accepted risk |
 | lane | running job: token, max ID, deadline | the next pre-check on that queue sees the job running |
@@ -150,7 +150,7 @@ Blocked is the only escalated state. It clears itself when the rows leave; there
 
 ## Restart
 
-Everything is re-derived. Guards count the start time as the last bad reading, so the lane waits a full quiet window after start, and every queue's quiet window starts at process start too. A job still running is seen by the next pre-check on that queue and waited out as foreign; it is never cancelled ([execute.md](execute.md#ownership)). SIGTERM: no new action; a running job keeps running server-side.
+Everything is re-derived. The lane starts when DescribeCluster first answers, which for a lane that waited for the frontend comes after the process starts ([F6](#f6-a-lane-started-during-a-frontend-outage-waits)). Guards count the lane's start as the last bad reading, so the lane waits a full quiet window after it, and every queue's quiet window starts then too. A job still running is seen by the next pre-check on that queue and waited out as foreign; it is never cancelled ([execute.md](execute.md#ownership)). SIGTERM: no new action; a running job keeps running server-side.
 
 ## Accepted risks
 
