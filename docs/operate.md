@@ -85,11 +85,12 @@ No Role or RoleBinding. The chart creates no Secret. Pod security: `runAsNonRoot
 
 ### Release
 
-`.github/workflows/release.yml` runs the unit tests and builds the binaries, the image and the chart (with `helm lint` and `helm template`), then publishes. It publishes only on a tag push, or on a manual run on a tag with `publish: true`; a manual run without it builds everything and pushes nothing.
+`.github/workflows/release.yml` runs the unit tests and the e2e matrix and builds the binaries, the image and the chart (with `helm lint` and `helm template`), then publishes once all of them pass. It publishes only on a tag push, or on a manual run on a tag with `publish: true`; a manual run without it runs e2e, builds everything and pushes nothing.
 
 | Piece | Choice |
 |---|---|
-| Trigger | A tag `vX.Y.Z` pushed on the default branch. The workflow does not check the branch, and runs no e2e |
+| Trigger | A tag `vX.Y.Z` pushed on the default branch. The publish job refuses a tag whose commit is not on `main` (`release.yml:110-115`) |
+| e2e | The [e2e](#e2e) matrix, called from `e2e.yml` through `workflow_call`; the publish job needs it (`release.yml:33-34`, `:100`), so a failed or cancelled leg publishes nothing. It runs beside the builds; its wall time is in [Setup](#setup). A called workflow sees its caller's `github` context, so its concurrency group is `e2e-release-<ref>`, apart from a nightly or dispatched run's `e2e-e2e-<ref>` (`e2e.yml:16-18`): neither cancels the other. A later release run on the same ref, such as a `publish=true` dispatch while the tag run's e2e is in progress, cancels the earlier run's e2e, so only the later run can publish |
 | Image | `ghcr.io/tczhao/temporal-dlq-redriver:vX.Y.Z`, multi-arch (amd64, arm64): a static Go binary (`CGO_ENABLED=0`, `-trimpath`, `main.version` from the tag) on `gcr.io/distroless/static-debian13:nonroot`. Both base images are pinned by digest. The release notes give the image digest; deploy by digest |
 | Binaries | `temporal-dlq-redriver-<os>-<arch>` for linux and darwin, amd64 and arm64, with `checksums.txt` (sha256), on the GitHub release: `drain` runs on an operator's machine |
 | Chart | `deploy/chart`, packaged with version `X.Y.Z` and `appVersion` `vX.Y.Z`, so its default image tag is the image of the same release; pushed to `oci://ghcr.io/tczhao/charts` |
@@ -100,10 +101,9 @@ No Role or RoleBinding. The chart creates no Secret. Pod security: `runAsNonRoot
 
 To cut a release:
 
-1. Run the e2e matrix on the commit: `gh workflow run e2e.yml --ref main`, and wait for green.
-2. Optionally dry-run the release: `gh workflow run release.yml --ref main`. It builds everything and pushes nothing.
-3. Tag the commit and push the tag: `git tag vX.Y.Z <sha>`, `git push origin vX.Y.Z`. The publish job refuses a tag whose commit is not on `main`.
-4. If the publish job fails, re-run it, or run `gh workflow run release.yml --ref vX.Y.Z -f publish=true`.
+1. Dry-run the release on the commit: `gh workflow run release.yml --ref main`, and wait for green. It runs the e2e matrix, builds everything and pushes nothing. The tag run gates on e2e too; the dry run finds a failure before a tag exists.
+2. Tag the commit and push the tag: `git tag vX.Y.Z <sha>`, `git push origin vX.Y.Z`. The publish job refuses a tag whose commit is not on `main`.
+3. If an e2e leg or the publish job fails, re-run the failed jobs, or run `gh workflow run release.yml --ref vX.Y.Z -f publish=true`, which runs e2e again first. If an e2e leg still fails on a re-run, the tagged commit is broken: fix it on `main` and cut a new tag. The failed tag published nothing.
 
 ## Telemetry
 
@@ -244,7 +244,7 @@ A person, with their own access, never from the lane. The lane needs no pause: i
 | Isolation | every scenario starts and ends with the services up, toxiproxy reset and the three in-scope queues purged once no job runs on them (`fresh` in `harness_test.go`) |
 | No IDs | scenario 11 runs in every scenario: each lane, `plan` and `drain` process is checked at exit, its output and its last `/metrics` scrape, against every namespace, workflow and run ID the test used |
 | Driver | `go test -tags e2e ./test/e2e`. Postgres runs every scenario; Cassandra runs S1, S2 and the planted-row scenarios S7, S8, S10 and S13 |
-| Cadence | unit tests on every PR; e2e on push to `tdd/e2e`, nightly, on dispatch and before release |
+| Cadence | unit tests on every PR; e2e on push to `tdd/e2e`, nightly, on dispatch, and in every release run, where the publish job needs it |
 | Wall time | measured on GitHub runners: about 19 min on Postgres (18 of them tests) and 10 min on Cassandra (7 of them tests); scenario 10 alone waits out the 5 min `NotBefore` after a foreign job |
 
 ### Parking on purpose
