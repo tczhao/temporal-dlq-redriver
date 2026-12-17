@@ -66,11 +66,12 @@ type Lane struct {
 	r       Reader
 	w       Writer
 	o       Options
+	started time.Time
 	version string
 	queues  []Queue
 	guards  Guards
 	repeat  map[RunKey]RepeatEntry
-	denied  bool
+	denied  time.Time
 	found   map[string]bool
 	// drain is the one category a drain works on, 0 for the lane.
 	drain   Category
@@ -80,13 +81,12 @@ type Lane struct {
 // New starts a lane. A nil Writer is dry-run: the lane decides and reports
 // but never acts.
 func New(r Reader, w Writer, o Options) *Lane {
-	start := Guard{LastBad: o.Clock.Now()}
 	return &Lane{
 		r:       r,
 		w:       w,
 		o:       o,
+		started: o.Clock.Now(),
 		version: o.ServerVersion,
-		guards:  Guards{History: start, Matching: start, Worker: start},
 		repeat:  map[RunKey]RepeatEntry{},
 		found:   map[string]bool{},
 	}
@@ -127,15 +127,16 @@ func (l *Lane) now() time.Time {
 
 func (l *Lane) input() Input {
 	return Input{
-		Now:          l.now(),
-		Queues:       l.queues,
-		Repeat:       l.repeat,
-		Guards:       l.guards,
-		VersionOK:    supported(l.version) || l.o.AllowUntested,
-		AccessDenied: l.denied,
-		Drain:        l.drain != 0,
-		Through:      l.through,
-		Config:       l.o.Config,
+		Now:        l.now(),
+		Started:    l.started,
+		Queues:     l.queues,
+		Repeat:     l.repeat,
+		Guards:     l.guards,
+		VersionOK:  supported(l.version) || l.o.AllowUntested,
+		LastDenied: l.denied,
+		Drain:      l.drain != 0,
+		Through:    l.through,
+		Config:     l.o.Config,
 	}
 }
 
@@ -186,7 +187,7 @@ func (l *Lane) reconcile(listed []Queue) {
 }
 
 func carry(q, p Queue) Queue {
-	q.Failures, q.FailedMax, q.NotBefore = p.Failures, p.FailedMax, p.NotBefore
+	q.Failures, q.FailedMax, q.NotBefore, q.PaceUntil = p.Failures, p.FailedMax, p.NotBefore, p.PaceUntil
 	if q.Last == p.Last {
 		q.LastMovedAt = p.LastMovedAt
 	}

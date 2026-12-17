@@ -186,13 +186,13 @@ func stopped(reason EscalationReason, q Queue, d *DrainReport) DrainReason {
 	return DrainReason(reason)
 }
 
-// hold stops the drain on any hold but job, which it sleeps out.
+// hold stops the drain on any hold but job and pace, which it sleeps out.
 func (l *Lane) hold(ctx context.Context, hs []Hold, q Queue) DrainReason {
 	for _, h := range hs {
-		if h.Reason != HoldJob {
+		if h.Reason != HoldJob && h.Reason != HoldPace {
 			return DrainReason(h.Reason)
 		}
 	}
-	l.o.Clock.Sleep(ctx, q.NotBefore.Sub(l.now()))
+	l.o.Clock.Sleep(ctx, later(q.NotBefore, q.PaceUntil).Sub(l.now()))
 	return ""
 }

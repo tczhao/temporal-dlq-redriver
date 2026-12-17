@@ -17,7 +17,7 @@ Every 30 s one tick reads the DLQ, runs a pure `Decide`, and takes at most one a
 | `internal/telemetry` | metrics and the field-allowlist logger | labels outside closed sets |
 | `cmd/temporal-dlq-redriver` | `run` (the loop), `plan` (one read-only pass, printed), `drain` (a person's foreground merge, [execute.md](execute.md#drain)) | |
 
-`plan` has no history, so holds that need one (quiet window, guard stability) show as holds.
+`plan` has no history, so holds that need one (quiet window, startup) show as holds.
 
 ## One tick
 
@@ -65,8 +65,8 @@ The wait in step 6 is a blocking wait inside one action, not a second tick rate.
 | queue | cached front: visibility_time, task type, run, odd | one GetDLQTasks and one GetNamespace |
 | queue | merge failures, and the failed job's max | 0 |
 | queue | read failures in a row at the current min | 0 |
-| queue | notBefore | none |
-| guard | time of the last reading, and of the last bad or unknown one | process start counts as a bad one |
+| queue | notBefore, and the end of the cleanup pause | none |
+| guard | time of the last reading, and of the last bad or unknown one | unread; `startup` holds lane actions for one quiet window from process start |
 | lane | time of the last `Reader` call that took over 1 s, or failed other than GetDLQTasks or GetNamespace | none |
 | run | repeat map: run to {merged, refreshed or refresh failed, at, each in-scope queue's last ID then, oldest visibility_time}, dropped after 24 h | lost: an accepted risk |
 | lane | running job: token, max ID, deadline | the next pre-check on that queue sees the job running |
@@ -90,7 +90,7 @@ Raw namespace, workflow and run IDs exist only in this memory, as repeat-map key
 | From | To | Trigger |
 |---|---|---|
 | idle | waiting | ListQueues shows rows |
-| waiting | merging | front fresh or exempt, quiet 10 min, guards stable, past notBefore, Decide plans a merge |
+| waiting | merging | front fresh or exempt, quiet 10 min, guards stable, past notBefore and the cleanup pause, Decide plans a merge |
 | merging | idle or waiting | job ok; the next ListQueues shows the new min |
 | merging | waiting | job failed or cancelled, first in a row |
 | waiting or merging | blocked | the walk stops at the front (`old`, `odd`, `repeat`), a second failure in a row (`merge-failed`), or a third read failure in a row at one min (`odd`) |
@@ -143,14 +143,14 @@ Blocked is the only escalated state. It clears itself when the rows leave; there
 | A person's tdbg merge or purge on the same queue | Our pre-check sees it RUNNING, even a tdbg merge whose default max equals ours | Foreign: wait it out with notBefore +5 min, never cancel |
 | A namespace deleted with rows still parked | AddTasks fails NotFound, which fails any job that covers those rows ([inspect.md](inspect.md#what-the-server-gives-us)) | GetNamespace marks the rows `odd` before any merge; a person purges them |
 | A queue that can't be read | GetDLQTasks fails, for example on an undecodable row, or GetNamespace fails for a row it returned | Hold `read` on that queue only; three failures in a row at one min escalate it `odd` |
-| A write denied: PermissionDenied, Unauthenticated, Unimplemented | Hold `access` until restart; counted in `temporal_dlq_admin_errors_total` | Fix the credentials or authorizer, restart |
+| A write denied: PermissionDenied, Unauthenticated, Unimplemented | Hold `access` for one quiet window from the latest denial, then try the next write; counted in `temporal_dlq_admin_errors_total` | Fix the credentials or authorizer; no restart needed |
 | Server version outside the tested range | Hold `version`: dry-run | Upgrade the lane, or `--allow-untested-version` |
 | Two instances | Each can run a job on a different queue; the server allows one job per queue, and refresh is idempotent | An accepted risk, below |
 | Metrics backend | No alerts; the lane is unaffected | |
 
 ## Restart
 
-Everything is re-derived. Guards count the start time as the last bad reading, so the lane waits a full quiet window after start, and every queue's quiet window starts at process start too. A job still running is seen by the next pre-check on that queue and waited out as foreign; it is never cancelled ([execute.md](execute.md#ownership)). SIGTERM: no new action; a running job keeps running server-side.
+Everything is re-derived. The lane holds lane actions `startup` for a full quiet window after start, and every queue's quiet window starts at process start too. Guards start unread, so a guard hold after a start means a bad or missing reading ([policy.md](policy.md#p10-a-start-holds-startup-not-the-guards)). A job still running is seen by the next pre-check on that queue and waited out as foreign; it is never cancelled ([execute.md](execute.md#ownership)). SIGTERM: no new action; a running job keeps running server-side.
 
 ## Accepted risks
 
