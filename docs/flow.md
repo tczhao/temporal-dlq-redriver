@@ -67,7 +67,7 @@ The wait in step 6 is a blocking wait inside one action, not a second tick rate.
 | queue | read failures in a row at the current min | 0 |
 | queue | notBefore | none |
 | guard | time of the last reading, and of the last bad or unknown one | process start counts as a bad one |
-| lane | time of the last `Reader` call that failed or took over 1 s | none |
+| lane | time of the last `Reader` call that took over 1 s, or failed other than GetDLQTasks or GetNamespace | none |
 | run | repeat map: run to {merged, refreshed or refresh failed, at, each in-scope queue's last ID then, oldest visibility_time}, dropped after 24 h | lost: an accepted risk |
 | lane | running job: token, max ID, deadline | the next pre-check on that queue sees the job running |
 
