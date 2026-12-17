@@ -36,8 +36,8 @@ func TestDetectThenMerge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !regexp.MustCompile(`(?m)^temporal_dlq_info\{mode="dry-run",version="[^"]+",server_version="1\.30\.8"\} 1$`).Match(body) {
-			t.Errorf("no temporal_dlq_info for dry-run on 1.30.8 in\n%s", body)
+		if !regexp.MustCompile(`(?m)^temporal_dlq_info\{mode="dry-run",version="[^"]+",server_version="` + regexp.QuoteMeta(serverVersion) + `"\} 1$`).Match(body) {
+			t.Errorf("no temporal_dlq_info for dry-run on %s in\n%s", serverVersion, body)
 		}
 		p.stop(t)
 		if after := transferQueue(t); after.Count != before.Count || after.Last != before.Last {

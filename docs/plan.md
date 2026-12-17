@@ -40,7 +40,7 @@ One instance per self-hosted Temporal cluster: a pod, a container or a plain pro
 | 5 | telemetry | Ten `temporal_dlq_` metrics, JSON logs with a field allowlist. Design: [docs/operate.md](operate.md#telemetry) | Closed label sets, no IDs |
 | 6 | deploy | Image, binaries, Helm chart, five example Prometheus alert rules. Design: [docs/operate.md](operate.md#deploy) | One replica, no Kubernetes API access |
 | 7 | runbooks | Drain a backlog, each escalation, a long hold, lane down, purge via tdbg. Design: [docs/operate.md](operate.md#runbooks) | Purge is a person running tdbg, never this binary |
-| 8 | e2e | Temporal v1.30.8 on Docker Compose, one container per service; Postgres, and Cassandra with Postgres visibility; 14 scenarios, no failpoints. Design: [docs/operate.md](operate.md#e2e) | Proves act before any real cluster sees a write |
+| 8 | e2e | Temporal v1.30, v1.31 and v1.32 on Docker Compose, one container per service; Postgres, and Cassandra with Postgres visibility; 14 scenarios, no failpoints. Design: [docs/operate.md](operate.md#e2e) | Proves act before any real cluster sees a write |
 
 Decision diagrams: [docs/diagrams.md](diagrams.md). Review history: [docs/review.md](review.md).
 
@@ -83,6 +83,7 @@ Every adopter starts with a backlog, so drain and the age exemptions are product
 - **30 Nov 2026.** Pre-implementation review applied: job ownership by a pre-check instead of the max, GetNamespace for deleted namespaces, per-queue repeat memory, per-queue read holds, a fifth alert ([docs/review.md](review.md#pre-implementation-review-30-nov-2026)).
 - **30 Nov 2026.** Name `temporal-dlq-redriver`, repo `github.com/tczhao/temporal-dlq-redriver`, image `ghcr.io/tczhao/temporal-dlq-redriver`. Metric names keep the shorter `temporal_dlq_` prefix.
 - **1 Dec 2026.** Licence changed to MIT, copyright "the temporal-dlq-redriver authors". v0.1.0 was released under Apache-2.0; later releases are MIT.
+- **17 Dec 2026.** Server v1.31 and v1.32 join v1.30 in the tested range, each with its own e2e legs. The proto packages stay pinned at v1.30.8: the newer ones only add fields ([docs/operate.md](operate.md#server-131-and-132)).
 
 ## Open
 

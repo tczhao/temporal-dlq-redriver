@@ -19,12 +19,14 @@ concurrency:
 
 jobs:
   e2e:
-    name: ${{ matrix.db }}
+    name: ${{ matrix.db }} ${{ matrix.minor }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
+        db: [postgres, cassandra]
+        minor: ["1.30", "1.31", "1.32"]
         include:
           - db: postgres
             compose: compose.yaml
@@ -32,9 +34,20 @@ jobs:
           - db: cassandra
             compose: compose.yaml:compose.cassandra.yaml
             tests: TestDetectThenMerge|TestRepeatLadder|TestAgeExemptionsAndCleanupPacing|TestDrain|TestDeletedNamespaceIsOdd
+          - minor: "1.30"
+            server: 1.30.8@sha256:54c59485b185ad787061f9a2ed72bd31c8efeae2d4144c61f22873df52c3c781
+            admin-tools: 1.30.8@sha256:22d417fd0d541da6b18486912a546b3203f516f0bf9f8b2f27611506fca2507c
+          - minor: "1.31"
+            server: 1.31.6@sha256:360a1f7a00089b5fc724bf5d1351f192a258d584723d6afaf84a5f3166aaf4a9
+            admin-tools: 1.31.6@sha256:10ccabb5c28048ea4b7c09c1a42e3a74e13d6a13984058fa017eadfe637ef983
+          - minor: "1.32"
+            server: 1.32.3@sha256:58396de462cc6bba5fc9590412ca1a1e7a112f2a1ae048b1db93b0ca5d8aa3a3
+            admin-tools: 1.32.3@sha256:3543f8b37ea077e2a220e56644ddb87024ad1b4311d217de57faed0b49ef40d5
     env:
       COMPOSE_FILE: ${{ matrix.compose }}
       E2E_DB: ${{ matrix.db }}
+      TEMPORAL_SERVER: ${{ matrix.server }}
+      TEMPORAL_ADMIN_TOOLS: ${{ matrix.admin-tools }}
       TESTS: ${{ matrix.tests }}
     defaults:
       run:

@@ -11,10 +11,11 @@ import (
 	"time"
 )
 
-const (
-	pageSize    = 100
-	testedMinor = "1.30"
-)
+const pageSize = 100
+
+// testedMinors are the server minors the e2e matrix runs; release.yml reads
+// this line for the release notes.
+var testedMinors = []string{"1.30", "1.31", "1.32"}
 
 type Clock interface {
 	Now() time.Time
@@ -147,7 +148,7 @@ func (l *Lane) versionOK() bool {
 }
 
 func supported(serverVersion string) bool {
-	return strings.HasPrefix(serverVersion, testedMinor+".")
+	return slices.ContainsFunc(testedMinors, func(minor string) bool { return strings.HasPrefix(serverVersion, minor+".") })
 }
 
 func (l *Lane) queue(c Category) *Queue {

@@ -23,7 +23,7 @@ flowchart LR
 - Escalates rows older than 6 h, rows it can't decode, and runs that keep failing.
 - Needs only gRPC access to the frontend's AdminService, with a system admin claim. No Kubernetes API access, no stored state. Temporal Cloud is not supported.
 
-Tested against Temporal server v1.30.x on Postgres and Cassandra.
+Tested against Temporal server v1.30.x, v1.31.x and v1.32.x on Postgres and Cassandra.
 
 ## Install
 
