@@ -29,6 +29,11 @@ type failure struct {
 	code   codes.Code
 }
 
+type connection struct {
+	serverVersion string
+	untested      bool
+}
+
 type Telemetry struct {
 	log     *slog.Logger
 	mode    string
@@ -46,6 +51,7 @@ type Telemetry struct {
 	lastCode      map[string]codes.Code
 	logged        map[string]bool
 	jobs          map[string]lane.Progress
+	connected     *connection
 }
 
 // New takes the configured mode, which info{mode} reports even while the
@@ -138,15 +144,35 @@ func (t *Telemetry) AdminCall(method string, code codes.Code) {
 	t.log.Warn("admin error", "method", method, "code", code.String())
 }
 
-// Summarize logs one line per queue, so a one-shot plan says something while
-// every queue is held for the quiet window.
+// Connected logs the server's version when it is first known and each time it
+// changes, and warns when the version gate holds every write: without it an
+// untested server shows only as a hold once rows are parked.
+func (t *Telemetry) Connected(r lane.Report) {
+	c := connection{r.ServerVersion, r.Untested}
+	if t.connected != nil && *t.connected == c {
+		return
+	}
+	t.connected = &c
+	t.log.Info("connected", "mode", t.mode, "version", t.version, "server_version", c.serverVersion)
+	if c.untested {
+		t.log.Warn("untested server version: nothing is merged or refreshed without --allow-untested-version", "server_version", c.serverVersion)
+	}
+}
+
+// Summarize logs one line per queue, so a first look says what is there while
+// every queue is held for the quiet window, and says so when no row is parked.
 func (t *Telemetry) Summarize(r lane.Report) {
+	var rows int64
 	for _, q := range r.Queues {
 		attrs := []any{"queue", q.Name, "task_category", category(q), "in_scope", q.InScope, "rows", q.Count}
 		if q.Front != nil {
 			attrs = append(attrs, "age", duration(age(r.ProbedAt, *q.Front)))
 		}
 		t.log.Info("queue", attrs...)
+		rows += q.Count
+	}
+	if rows == 0 {
+		t.log.Info("the DLQ is empty")
 	}
 }
 

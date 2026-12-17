@@ -159,7 +159,7 @@ One JSON line per planned action, escalation and hold, logged once each time it 
 {"msg":"hold","task_category":"transfer","reason":"quiet"}
 ```
 
-`temporal-dlq-redriver plan` runs one read-only tick and prints JSON lines: one summary line per queue (name, category, in scope, rows, oldest age where a front was read), then the same escalation, hold and action lines. A fresh process holds lane actions `startup` for the quiet window, so the summary and the holds are what a one-shot run shows.
+`temporal-dlq-redriver plan` runs one read-only tick and prints JSON lines: `connected` with the server's version, and a warning if that version is untested; one summary line per queue (name, category, in scope, rows, oldest age where a front was read), or `the DLQ is empty`; then the same escalation, hold and action lines. A fresh process holds lane actions `startup` for the quiet window, so the summary and the holds are what a one-shot run shows.
 
 ## Decisions
 
