@@ -103,7 +103,7 @@ flowchart TD
   SR --> FT
   SA --> FT
   FT -- yes --> ESC["Escalate the reason with the queue's row count"]
-  FT -- no --> MG["Merge min to the row before the stop; with cleanup rows in it, notBefore +5 min after"]
+  FT -- no --> MG["Merge min to the row before the stop; with cleanup rows in it, hold pace 5 min after"]
 ```
 
 "Parked again" means a row of that run, in some queue, with an ID above that queue's last ID at our action, within 24 h of it.
@@ -308,7 +308,7 @@ flowchart LR
   EO["Escalated rows, reason old, configured mode auto"] --> A2["2 Old rows"]
   ER["Escalated rows: repeat, merge-failed, odd"] --> A3["3 Needs a person, 30 min"]
   LP["Last good probe, target up"] --> A4["4 Lane down, 15 min"]
-  HL["Holds other than quiet"] --> A5["5 Held, 1 h"]
+  HL["Holds other than quiet and pace"] --> A5["5 Held, 1 h"]
 ```
 
 Effect: alert 1 keeps firing when the lane is down, because it starts from the server's own counter. Alert 5 catches a lane that runs but has stopped acting.

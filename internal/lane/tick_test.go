@@ -330,7 +330,7 @@ func TestAJobNeverDescribedFailsWithoutACancel(t *testing.T) {
 	}
 }
 
-// execute.md:87: "| Any, with `Cleanup` | `NotBefore = +5 min` (`--cleanup-pause`) |"; execute.md:236, test 11.
+// execute.md:89: "| Any, with `Cleanup` | `PaceUntil = +5 min` (`--cleanup-pause`): the queue holds `pace`, not `job` |"; execute.md:243, test 11.
 func TestACleanupJobPausesItsQueueWhateverItsOutcome(t *testing.T) {
 	cases := []struct {
 		name string

@@ -25,7 +25,7 @@ func TestPollAndJobDeadlineFollowTheirFlags(t *testing.T) {
 	}
 }
 
-// operate.md:37: `--cleanup-pause` is "`NotBefore` after a job holding such rows, whatever its outcome".
+// operate.md:37: `--cleanup-pause` is "Hold `pace` this long after a job holding such rows, whatever its outcome".
 func TestTheCleanupPauseFollowsItsFlag(t *testing.T) {
 	f := newFake(queued(lane.Timer, rows(1, 150, deleteHistory, oldAge)))
 	o := options(f)

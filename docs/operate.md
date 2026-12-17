@@ -34,7 +34,7 @@ The lane dials one frontend, TLS-verified unless `--insecure`, with an optional 
 | `--batch-size` | `25` | Server BatchSize per job |
 | `--job-deadline` | `5m` | From the later of the job's server StartTime and our first successful Describe to CancelDLQJob |
 | `--cleanup-rows` | `100` | Most `DELETE_HISTORY_EVENT` rows per job |
-| `--cleanup-pause` | `5m` | `NotBefore` after a job holding such rows, whatever its outcome |
+| `--cleanup-pause` | `5m` | Hold `pace` this long after a job holding such rows, whatever its outcome |
 | `--repeat-window` | `24h` | How long after our action a park counts as a repeat |
 | `--slow-read` | `1s` | A `Reader` call slower than this holds lane actions for the quiet window |
 | `--poll` | `5s` | DescribeDLQJob interval while a job runs |
@@ -128,7 +128,7 @@ Prometheus `/metrics` on port 9090 (`--metrics-addr`, default `:9090`).
 | `temporal_dlq_rows` | gauge | `task_category` |
 | `temporal_dlq_oldest_age_seconds` | gauge | `task_category` |
 | `temporal_dlq_escalated_rows` | gauge | `reason`: old, repeat, merge-failed, odd |
-| `temporal_dlq_holds` | gauge, 1 or 0 | `reason`: version, access, job, quiet, read, history, matching, worker |
+| `temporal_dlq_holds` | gauge, 1 or 0 | `reason`: version, access, job, pace, quiet, read, history, matching, worker |
 | `temporal_dlq_job_rows` | gauge | `task_category`: transfer, timer, visibility |
 | `temporal_dlq_job_merged_rows` | gauge | `task_category`: transfer, timer, visibility |
 | `temporal_dlq_actions_total` | counter | `action`: merge, refresh; `result`: ok, failed, cancelled, gone |
@@ -154,7 +154,7 @@ Five rules ship in `deploy/alerts/` as an example Prometheus rule file. They ass
 | 2 | Old rows | `max(temporal_dlq_escalated_rows{reason="old"}) > 0 and on () max(temporal_dlq_info{mode="auto"}) > 0` | 10m | The lane handed rows over at the cutoff. Gated on the configured mode being auto, because in dry-run every row ages into `old`; a version-forced dry-run still fires it |
 | 3 | Needs a person | `max by (reason) (temporal_dlq_escalated_rows{reason!="old"}) > 0` | 30m | `repeat`, `merge-failed` or `odd` rows |
 | 4 | Lane down | `time() - max(temporal_dlq_last_probe_timestamp_seconds) > 900 or max(up{job="temporal-dlq-redriver"}) == 0 or absent(up{job="temporal-dlq-redriver"})` | 1m | No good probe for 15 min, or the target is down or gone. A job wait is about 5 min, and just under 10 when the first successful Describe comes late, so 15 min leaves a clear margin |
-| 5 | Held | `max by (reason) (max_over_time(temporal_dlq_holds{reason!="quiet"}[10m])) == 1` | 1h | A hold other than `quiet` on any queue for an hour: the lane is not acting on rows it otherwise would. `version` and `access` never clear by themselves. A `job` hold reads 0 for one tick every 5 min, because the lane publishes the plan it made before re-checking the job and moving `NotBefore` (`internal/lane/tick.go:108-121`, `internal/lane/act.go:49-51`); the 10 min max bridges that tick. It costs 10 min at both ends: a hold that lasted between 50 and 60 min fires the alert at the hour, after the hold has cleared, and the alert resolves up to 10 min after a hold clears |
+| 5 | Held | `max by (reason) (max_over_time(temporal_dlq_holds{reason!~"quiet\|pace"}[10m])) == 1` | 1h | A hold other than `quiet` or `pace` on any queue for an hour: the lane is not acting on rows it otherwise would. `version` and `access` never clear by themselves. A `job` hold reads 0 for one tick every 5 min, because the lane publishes the plan it made before re-checking the job and moving `NotBefore` (`internal/lane/tick.go:108-121`, `internal/lane/act.go:49-51`); the 10 min max bridges that tick. `pace`, the lane's own cleanup pause (`internal/lane/act.go:52-54`), has the same shape for as long as a cleanup backlog drains, about 1,100 rows an hour, and is the lane acting, so it is left out. The 10 min max costs 10 min at both ends: a hold that lasted between 50 and 60 min fires the alert at the hour, after the hold has cleared, and the alert resolves up to 10 min after a hold clears |
 
 Age counts from a task's creation or due time, so alert 2 fires no later than 6 h after a park, and earlier for tasks that retried before parking.
 
@@ -204,7 +204,7 @@ Alert 5 names the reason; `temporal-dlq-redriver plan` shows which queue. The al
 |---|---|
 | `version` | The server is outside the tested range: upgrade the lane, or set `--allow-untested-version` after reading the release notes |
 | `access` | A write was denied: fix the credentials or authorizer, then restart |
-| `job` | A foreign job holds the queue: describe workflow `manage-dlq-tasks-<queue name>` in the system namespace; let it finish or stop it yourself |
+| `job` | A foreign job holds the queue, or the ownership pre-check keeps failing: describe workflow `manage-dlq-tasks-<queue name>` in the system namespace; let a running job finish or stop it yourself. Cleanup pacing holds `pace`, not `job` |
 | `read` | GetDLQTasks fails for that queue: read its front with tdbg. Three failures in a row at one min escalate it `odd` |
 | `history` | History unhealthy, or admin reads failing or slow: check the database and the history hosts |
 | `matching`, `worker` | That ring has no members: check the service |
@@ -330,7 +330,7 @@ Telemetry, through the public publish function:
 3. A cleared escalation or hold drops its gauge to 0 rather than going stale.
 4. The probe timestamp moves only on a successful ListQueues.
 
-Alert rules: `promtool test rules` with synthetic series, in `deploy/alerts/test/`, run by CI. It covers alert 5: a `job` hold with one-tick gaps fires and resolves, a steady hold fires after 1 h, and `quiet` never fires. Alerts 1 to 4 have no rule test; each should fire and resolve, alert 1 under both counter names and not for an `outbound` park.
+Alert rules: `promtool test rules` with synthetic series, in `deploy/alerts/test/`, run by CI. It covers alert 5: a `job` hold with one-tick gaps fires and resolves, a steady hold fires after 1 h, and neither `quiet` nor a cleanup backlog's `pace` ever fires. Alerts 1 to 4 have no rule test; each should fire and resolve, alert 1 under both counter names and not for an `outbound` park.
 
 Chart: `helm template` renders one replica, Recreate, `automountServiceAccountToken: false`, and no Role, RoleBinding or Secret.
 
