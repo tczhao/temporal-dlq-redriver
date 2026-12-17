@@ -1,0 +1,53 @@
+rule_files:
+  - temporal-dlq-redriver.rules.yaml
+
+evaluation_interval: 30s
+
+tests:
+  # A job hold reads 0 for one 30 s tick every 5 min: the lane publishes the
+  # plan it made before act re-checks the job and moves NotBefore.
+  - name: a job hold fires despite its one-tick gaps, and resolves
+    interval: 30s
+    input_series:
+      - series: 'temporal_dlq_holds{reason="job"}'
+        values: '1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 1x8 0 0x40'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: TemporalDLQHeld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              reason: job
+            exp_annotations:
+              summary: Held
+      - eval_time: 95m
+        alertname: TemporalDLQHeld
+        exp_alerts: []
+
+  - name: a steady history hold fires after an hour
+    interval: 30s
+    input_series:
+      - series: 'temporal_dlq_holds{reason="history"}'
+        values: '1x160'
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: TemporalDLQHeld
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: TemporalDLQHeld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              reason: history
+            exp_annotations:
+              summary: Held
+
+  - name: a quiet hold never fires
+    interval: 30s
+    input_series:
+      - series: 'temporal_dlq_holds{reason="quiet"}'
+        values: '1x160'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: TemporalDLQHeld
+        exp_alerts: []
