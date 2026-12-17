@@ -95,7 +95,7 @@ The `result` label values are listed once, in [operate.md](operate.md#what-the-l
 The server has no rate limit on merge. Ours:
 
 - One action at a time per instance, at most one per tick.
-- Guards are checked before every job and every 30 s during it; a bad G1 reading cancels it. A `Reader` call that fails or takes over 1 s holds lane actions for 10 min.
+- Guards are checked before every job and every 30 s during it; a bad G1 reading cancels it. A `Reader` call that takes over 1 s, or fails other than GetDLQTasks or GetNamespace, holds lane actions for 10 min; a failed GetDLQTasks or GetNamespace holds its queue `read` ([inspect.md](inspect.md#the-read-step)).
 - At most 500 rows a job and at most 100 cleanup rows, a cleanup job followed by 5 min of `NotBefore`. Lane merges move at most about 500 rows a tick; cleanup rows about 1,100 an hour.
 
 ## Refresh
