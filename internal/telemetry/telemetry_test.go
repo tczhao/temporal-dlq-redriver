@@ -133,6 +133,7 @@ temporal_dlq_holds{reason="version"} 1
 temporal_dlq_holds{reason="access"} 0
 temporal_dlq_holds{reason="job"} 0
 temporal_dlq_holds{reason="quiet"} 0
+temporal_dlq_holds{reason="startup"} 0
 temporal_dlq_holds{reason="read"} 0
 temporal_dlq_holds{reason="history"} 0
 temporal_dlq_holds{reason="matching"} 0

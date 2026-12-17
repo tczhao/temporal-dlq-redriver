@@ -472,11 +472,12 @@ func TestDecideHolds(t *testing.T) {
 				in.AccessDenied = true
 				in.Queues[0].NotBefore = now.Add(time.Minute)
 				in.Queues[0].LastMovedAt = now.Add(-time.Minute)
+				in.Started = now.Add(-time.Minute)
 				in.Queues[0].ReadFailures = 1
 				everyGuard(in, func(g *lane.Guard) { g.OK, g.LastBad = false, now })
 			}),
 			want: lane.Plan{Holds: holds("transfer",
-				lane.HoldVersion, lane.HoldAccess, lane.HoldJob, lane.HoldQuiet,
+				lane.HoldVersion, lane.HoldAccess, lane.HoldJob, lane.HoldQuiet, lane.HoldStartup,
 				lane.HoldRead, lane.HoldHistory, lane.HoldMatching, lane.HoldWorker)},
 		},
 		// policy.md test 25

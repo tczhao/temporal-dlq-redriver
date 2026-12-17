@@ -435,7 +435,7 @@ func TestDryRunPlansButNeverWrites(t *testing.T) {
 	}
 }
 
-// flow.md:153: "Guards count the start time as the last bad reading, so the lane waits a full quiet window after start, and every queue's quiet window starts at process start too"; flow.md:242, test 8.
+// flow.md:153: "The lane holds lane actions `startup` for a full quiet window after start, and every queue's quiet window starts at process start too"; flow.md:242, test 8.
 func TestARestartWaitsAFullQuietWindowBeforeActing(t *testing.T) {
 	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
 	l := auto(f)
@@ -446,7 +446,7 @@ func TestARestartWaitsAFullQuietWindowBeforeActing(t *testing.T) {
 			t.Fatalf("writes %v at %v after start, want none before 10 min", f.writes(), f.clock.t.Sub(now))
 		}
 	}
-	if want := holds(transferQ, lane.HoldQuiet, lane.HoldHistory, lane.HoldMatching, lane.HoldWorker); !reflect.DeepEqual(r.Plan.Holds, want) {
+	if want := holds(transferQ, lane.HoldQuiet, lane.HoldStartup); !reflect.DeepEqual(r.Plan.Holds, want) {
 		t.Errorf("holds at 9m30s = %v, want %v", r.Plan.Holds, want)
 	}
 	tick(t, l, f, 30*time.Second)
