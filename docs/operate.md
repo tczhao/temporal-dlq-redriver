@@ -330,7 +330,7 @@ Telemetry, through the public publish function:
 3. A cleared escalation or hold drops its gauge to 0 rather than going stale.
 4. The probe timestamp moves only on a successful ListQueues.
 
-Alert rules: `promtool test rules` with synthetic series; each of the five fires and resolves; alert 1 under both counter names, and not for an `outbound` park; alert 5 not for `quiet`.
+Alert rules: `promtool test rules` with synthetic series, in `deploy/alerts/test/`, run by CI. It covers alert 5: a `job` hold with one-tick gaps fires and resolves, a steady hold fires after 1 h, and `quiet` never fires. Alerts 1 to 4 have no rule test; each should fire and resolve, alert 1 under both counter names and not for an `outbound` park.
 
 Chart: `helm template` renders one replica, Recreate, `automountServiceAccountToken: false`, and no Role, RoleBinding or Secret.
 
