@@ -154,7 +154,7 @@ Five rules ship in `deploy/alerts/` as an example Prometheus rule file. They ass
 | 2 | Old rows | `max(temporal_dlq_escalated_rows{reason="old"}) > 0 and on () max(temporal_dlq_info{mode="auto"}) > 0` | 10m | The lane handed rows over at the cutoff. Gated on the configured mode being auto, because in dry-run every row ages into `old`; a version-forced dry-run still fires it |
 | 3 | Needs a person | `max by (reason) (temporal_dlq_escalated_rows{reason!="old"}) > 0` | 30m | `repeat`, `merge-failed` or `odd` rows |
 | 4 | Lane down | `time() - max(temporal_dlq_last_probe_timestamp_seconds) > 900 or max(up{job="temporal-dlq-redriver"}) == 0 or absent(up{job="temporal-dlq-redriver"})` | 1m | No good probe for 15 min, or the target is down or gone. A job wait is about 5 min, and just under 10 when the first successful Describe comes late, so 15 min leaves a clear margin |
-| 5 | Held | `max by (reason) (max_over_time(temporal_dlq_holds{reason!="quiet"}[10m])) == 1` | 1h | A hold other than `quiet` on any queue for an hour: the lane is not acting on rows it otherwise would. `version` and `access` never clear by themselves. A `job` hold reads 0 for one tick every 5 min, because the lane publishes the plan it made before re-checking the job and moving `NotBefore` (`internal/lane/tick.go:108-121`, `internal/lane/act.go:49-51`); the 10 min max bridges that tick, so the alert also resolves up to 10 min after a hold clears |
+| 5 | Held | `max by (reason) (max_over_time(temporal_dlq_holds{reason!="quiet"}[10m])) == 1` | 1h | A hold other than `quiet` on any queue for an hour: the lane is not acting on rows it otherwise would. `version` and `access` never clear by themselves. A `job` hold reads 0 for one tick every 5 min, because the lane publishes the plan it made before re-checking the job and moving `NotBefore` (`internal/lane/tick.go:108-121`, `internal/lane/act.go:49-51`); the 10 min max bridges that tick. It costs 10 min at both ends: a hold that lasted between 50 and 60 min fires the alert at the hour, after the hold has cleared, and the alert resolves up to 10 min after a hold clears |
 
 Age counts from a task's creation or due time, so alert 2 fires no later than 6 h after a park, and earlier for tasks that retried before parking.
 
@@ -198,7 +198,7 @@ Drain moves about 1,000 to 3,000 rows a minute (estimate); cleanup rows about 1,
 
 ### A long hold
 
-Alert 5 names the reason; `temporal-dlq-redriver plan` shows which queue.
+Alert 5 names the reason; `temporal-dlq-redriver plan` shows which queue. The alert can fire, or keep firing, up to 10 min after a hold clears; if `plan` no longer shows the reason, the alert resolves by itself.
 
 | Reason | Do |
 |---|---|
