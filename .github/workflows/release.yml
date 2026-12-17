@@ -145,5 +145,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |
-          echo "Image: $IMAGE:$VERSION@$DIGEST" >> notes.md
-          gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --title "$VERSION" --notes-file notes.md
+          git tag -l --format='%(contents:body)' "$VERSION" > body.md
+          cat notes.md >> body.md
+          echo "Image: $IMAGE:$VERSION@$DIGEST" >> body.md
+          gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --title "$VERSION" --notes-file body.md --generate-notes

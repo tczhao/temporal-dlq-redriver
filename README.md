@@ -30,17 +30,17 @@ Tested against Temporal server v1.30.x on Postgres and Cassandra.
 Helm, from the chart in this repo's registry:
 
 ```sh
-helm install dlq oci://ghcr.io/tczhao/charts/temporal-dlq-redriver --version 0.1.3 \
+helm install dlq oci://ghcr.io/tczhao/charts/temporal-dlq-redriver \
   --set address=temporal-frontend.temporal:7233 \
   --set secretName=temporal-dlq-tls --set tls.ca=ca.crt --set tls.cert=tls.crt --set tls.key=tls.key
 ```
 
-It starts in dry-run. Read its plan in the logs, then `--set mode=auto`.
+It starts in dry-run. Read its plan in the logs, then `--set mode=auto`. Without `--version` this installs the newest release; in production pin one from [Releases](../../releases), which also says what to do when upgrading.
 
 Container, against a local dev server without TLS:
 
 ```sh
-docker run --rm ghcr.io/tczhao/temporal-dlq-redriver:v0.1.3 plan --address host.docker.internal:7233 --insecure
+docker run --rm ghcr.io/tczhao/temporal-dlq-redriver:v0.2.0 plan --address host.docker.internal:7233 --insecure
 ```
 
 Binary: download `temporal-dlq-redriver-<os>-<arch>` from [Releases](../../releases) and check it against `checksums.txt`.
@@ -48,7 +48,7 @@ Binary: download `temporal-dlq-redriver-<os>-<arch>` from [Releases](../../relea
 Go 1.26.11 or later:
 
 ```sh
-go install github.com/tczhao/temporal-dlq-redriver/cmd/temporal-dlq-redriver@v0.1.3
+go install github.com/tczhao/temporal-dlq-redriver/cmd/temporal-dlq-redriver@latest
 ```
 
 ## Use
