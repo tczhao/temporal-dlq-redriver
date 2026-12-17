@@ -70,7 +70,7 @@ type Lane struct {
 	queues  []Queue
 	guards  Guards
 	repeat  map[RunKey]RepeatEntry
-	denied  bool
+	denied  time.Time
 	found   map[string]bool
 	// drain is the one category a drain works on, 0 for the lane.
 	drain   Category
@@ -127,15 +127,15 @@ func (l *Lane) now() time.Time {
 
 func (l *Lane) input() Input {
 	return Input{
-		Now:          l.now(),
-		Queues:       l.queues,
-		Repeat:       l.repeat,
-		Guards:       l.guards,
-		VersionOK:    supported(l.version) || l.o.AllowUntested,
-		AccessDenied: l.denied,
-		Drain:        l.drain != 0,
-		Through:      l.through,
-		Config:       l.o.Config,
+		Now:        l.now(),
+		Queues:     l.queues,
+		Repeat:     l.repeat,
+		Guards:     l.guards,
+		VersionOK:  supported(l.version) || l.o.AllowUntested,
+		LastDenied: l.denied,
+		Drain:      l.drain != 0,
+		Through:    l.through,
+		Config:     l.o.Config,
 	}
 }
 

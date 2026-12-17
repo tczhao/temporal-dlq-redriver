@@ -15,7 +15,7 @@ Input
           Rows [] {ID, Type, Run, VisibilityTime, Odd}     the cached front, or the range read this tick
   Repeat  run -> {Kind: merged | refreshed | refresh-failed, At, Last[category], OldestDue}
   Guards  History, Matching, Worker: ok | bad | unknown, with ReadAt; LastBad per guard; LastSlowRead
-  Lane    VersionOK, AccessDenied, Mode (lane | drain), Through (drain)
+  Lane    VersionOK, LastDenied, Mode (lane | drain), Through (drain)
   Config  Cutoff 6h, Quiet 10m, JobRows 500, CleanupRows 100, RepeatWindow 24h, Tick 30s
 
 Output
@@ -67,7 +67,7 @@ Then:
 | Hold | When | Applies to |
 |---|---|---|
 | `version` | the server version is outside the tested range, or unknown | every write |
-| `access` | a write was denied since start | every write |
+| `access` | a write was denied in the last 10 min, in drain too | every write |
 | `job` | `Now < NotBefore`: a foreign or unconfirmed job is being waited out | merges and refreshes in that queue |
 | `pace` | `Now < PaceUntil`: a cleanup job ended less than 5 min (`--cleanup-pause`) ago | merges and refreshes in that queue |
 | `quiet` | `Now - LastMovedAt < Quiet` | lane actions in that queue |
@@ -271,6 +271,16 @@ Parks stop within one back-off step (3 min) of recovery. **Would change if** e2e
 ### P8. Escalations are derived, not stored
 
 Recomputed each tick from what was read. No "snooze": an escalation alerts until its rows leave the DLQ. **Would change if** people need to park an escalation they've accepted.
+
+### P9. An access denial holds writes for one quiet window
+
+| Option | Cost |
+|---|---|
+| **Hold `access` for one quiet window from the latest denial, then try the next write (chosen 17 Dec 2026)** | While credentials stay bad, one denied write per quiet window. `temporal_dlq_holds{reason="access"}` reads 0 for the tick that tries it, as a `job` hold does every 5 min; alert 5 relies on its 10 min `max_over_time` to bridge that tick, or its 1 h `for` restarts each time a scrape sees the 0 |
+| Hold until restart | A transient denial stops every write until a person restarts the lane |
+| Try again on the next tick | A denied write every 30 s while credentials stay bad |
+
+It reuses `--quiet`, the window that guards and slow reads already hold for, so there is no new flag. **Would change if** an authorizer locks out or pages on repeated denied admin calls; then try less often, or hold until restart again.
 
 ## Tests, in TDD order
 

@@ -400,8 +400,18 @@ func TestDecideHolds(t *testing.T) {
 			want: lane.Plan{Holds: holds("transfer", lane.HoldVersion)},
 		},
 		{
-			name: "a write denied since start: hold access",
-			in:   with(ready(), func(in *lane.Input) { in.AccessDenied = true }),
+			name: "a write denied 9 min ago: hold access",
+			in:   with(ready(), func(in *lane.Input) { in.LastDenied = now.Add(-9 * time.Minute) }),
+			want: lane.Plan{Holds: holds("transfer", lane.HoldAccess)},
+		},
+		{
+			name: "a write denied a quiet window ago: the merge runs",
+			in:   with(ready(), func(in *lane.Input) { in.LastDenied = now.Add(-10 * time.Minute) }),
+			want: lane.Plan{Action: merge(lane.Transfer, 1, 10, 10)},
+		},
+		{
+			name: "a drain holds access too",
+			in:   with(drain(10, ranged(lane.Transfer, rows(1, 10, activity, oldAge))), func(in *lane.Input) { in.LastDenied = now.Add(-9 * time.Minute) }),
 			want: lane.Plan{Holds: holds("transfer", lane.HoldAccess)},
 		},
 		{
@@ -474,7 +484,7 @@ func TestDecideHolds(t *testing.T) {
 			name: "several holds at once on one queue: every reason is reported",
 			in: with(input(fronted(lane.Transfer, row(1, activity, freshAge), 10)), func(in *lane.Input) {
 				in.VersionOK = false
-				in.AccessDenied = true
+				in.LastDenied = now
 				in.Queues[0].NotBefore = now.Add(time.Minute)
 				in.Queues[0].PaceUntil = now.Add(time.Minute)
 				in.Queues[0].LastMovedAt = now.Add(-time.Minute)
