@@ -249,7 +249,7 @@ func TestAFailedPreCheckHoldsWithoutCountingAFailure(t *testing.T) {
 	}
 }
 
-// execute.md:85: "| `ok` | Each run with rows in `[Min, Max]` and no live repeat entry gets `{merged, ...}`"; policy.md:114, R2: a run that parks again in transfer after our merge is refreshed; execute.md:229, test 4.
+// execute.md:85: "| `ok` | Each run with rows in `[Min, Max]` and no live repeat entry gets `{merged, ...}`"; policy.md:115, R2: a run that parks again in transfer after our merge is refreshed; execute.md:229, test 4.
 func TestACompletedJobIsOKAndItsRunsAreRemembered(t *testing.T) {
 	l, f := reparked(t)
 	r := tick(t, l, f, 0)
@@ -330,7 +330,7 @@ func TestAJobNeverDescribedFailsWithoutACancel(t *testing.T) {
 	}
 }
 
-// execute.md:87: "| Any, with `Cleanup` | `NotBefore = +5 min` (`--cleanup-pause`) |"; execute.md:236, test 11.
+// execute.md:89: "| Any, with `Cleanup` | `PaceUntil = +5 min` (`--cleanup-pause`): the queue holds `pace`, not `job` |"; execute.md:243, test 11.
 func TestACleanupJobPausesItsQueueWhateverItsOutcome(t *testing.T) {
 	cases := []struct {
 		name string
@@ -352,8 +352,8 @@ func TestACleanupJobPausesItsQueueWhateverItsOutcome(t *testing.T) {
 				t.Errorf("report = %+v, want %+v ended %q", r, want, c.want)
 			}
 			r = tick(t, l, f, 30*time.Second)
-			if !reflect.DeepEqual(r.Plan.Holds, holds(timerQ, lane.HoldJob)) || len(f.writes()) != 0 {
-				t.Errorf("30 s later: holds %v and writes %v, want hold job and no writes", r.Plan.Holds, f.writes())
+			if !reflect.DeepEqual(r.Plan.Holds, holds(timerQ, lane.HoldPace)) || len(f.writes()) != 0 {
+				t.Errorf("30 s later: holds %v and writes %v, want hold pace and no writes", r.Plan.Holds, f.writes())
 			}
 			tick(t, l, f, 4*time.Minute+30*time.Second)
 			if n := len(f.seen("MergeDLQTasks")); n != 1 {
@@ -389,8 +389,8 @@ func TestARefreshIsRecordedByItsAnswer(t *testing.T) {
 	}
 }
 
-// execute.md:107: "| PermissionDenied, Unauthenticated, Unimplemented | ... Hold `access` until restart ... no per-run effect. The same holds for these codes from any write |"; flow.md:146; execute.md:237, test 12.
-func TestAnAccessErrorHoldsEveryWriteUntilRestart(t *testing.T) {
+// execute.md:109: "| PermissionDenied, Unauthenticated, Unimplemented | ... Hold `access` for one quiet window from the latest denial, then try again ... no per-run effect. The same holds for these codes from any write |"; flow.md:146; execute.md:244, test 12.
+func TestAnAccessErrorHoldsWritesForOneQuietWindow(t *testing.T) {
 	for _, code := range []codes.Code{codes.PermissionDenied, codes.Unauthenticated, codes.Unimplemented} {
 		t.Run(code.String()+" on a merge", func(t *testing.T) {
 			f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
@@ -399,15 +399,23 @@ func TestAnAccessErrorHoldsEveryWriteUntilRestart(t *testing.T) {
 			if r := afterQuiet(t, l, f); r.Result != "" {
 				t.Errorf("result = %q, want none", r.Result)
 			}
-			r := tick(t, l, f, time.Hour)
+			r := tick(t, l, f, 9*time.Minute+30*time.Second)
 			if !reflect.DeepEqual(r.Plan.Holds, holds(transferQ, lane.HoldAccess)) || len(f.writes()) != 0 {
-				t.Errorf("an hour later: holds %v and writes %v, want hold access and no writes", r.Plan.Holds, f.writes())
+				t.Errorf("9m30s after the denial: holds %v and writes %v, want hold access and no writes", r.Plan.Holds, f.writes())
+			}
+
+			tick(t, l, f, 30*time.Second)
+			if n := len(f.seen("MergeDLQTasks")); n != 1 {
+				t.Errorf("a quiet window after the denial: %d merges, want 1", n)
+			}
+			r = tick(t, l, f, 9*time.Minute+30*time.Second)
+			if !reflect.DeepEqual(r.Plan.Holds, holds(transferQ, lane.HoldAccess)) || len(f.writes()) != 0 {
+				t.Errorf("9m30s after the second denial: holds %v and writes %v, want hold access and no writes", r.Plan.Holds, f.writes())
 			}
 
 			f.errs = map[string]error{}
-			afterQuiet(t, auto(f), f)
-			if n := len(f.seen("MergeDLQTasks")); n != 1 {
-				t.Errorf("after a restart: %d merges, want 1", n)
+			if r := tick(t, l, f, 30*time.Second); r.Result != lane.ResultOK {
+				t.Errorf("a quiet window after the second denial, writes allowed: result %q, want ok", r.Result)
 			}
 		})
 	}
@@ -435,7 +443,7 @@ func TestDryRunPlansButNeverWrites(t *testing.T) {
 	}
 }
 
-// flow.md:153: "Guards count the start time as the last bad reading, so the lane waits a full quiet window after start, and every queue's quiet window starts at process start too"; flow.md:242, test 8.
+// flow.md:153: "The lane holds lane actions `startup` for a full quiet window after start, and every queue's quiet window starts at process start too"; flow.md:242, test 8.
 func TestARestartWaitsAFullQuietWindowBeforeActing(t *testing.T) {
 	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
 	l := auto(f)
@@ -446,7 +454,7 @@ func TestARestartWaitsAFullQuietWindowBeforeActing(t *testing.T) {
 			t.Fatalf("writes %v at %v after start, want none before 10 min", f.writes(), f.clock.t.Sub(now))
 		}
 	}
-	if want := holds(transferQ, lane.HoldQuiet, lane.HoldHistory, lane.HoldMatching, lane.HoldWorker); !reflect.DeepEqual(r.Plan.Holds, want) {
+	if want := holds(transferQ, lane.HoldQuiet, lane.HoldStartup); !reflect.DeepEqual(r.Plan.Holds, want) {
 		t.Errorf("holds at 9m30s = %v, want %v", r.Plan.Holds, want)
 	}
 	tick(t, l, f, 30*time.Second)
@@ -538,7 +546,7 @@ func TestAtMostOneActionPerTick(t *testing.T) {
 	}
 }
 
-// inspect.md:36: "Any other `Reader` call that fails or takes over 1 s ... holds lane actions for 10 min"; policy.md:133.
+// inspect.md:36: "Any other `Reader` call that fails or takes over 1 s ... holds lane actions for 10 min"; policy.md:134.
 func TestASlowReadHoldsLaneActionsForTheQuietWindow(t *testing.T) {
 	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))
 	l := auto(f)
