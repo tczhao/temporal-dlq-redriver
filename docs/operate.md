@@ -29,7 +29,7 @@ The lane dials one frontend, TLS-verified unless `--insecure`, with an optional 
 | `--mode` | `dry-run` | `dry-run` or `auto` |
 | `--tick` | `30s` | One cadence for everything |
 | `--cutoff` | `6h` | Age past which a non-exempt row goes to a person |
-| `--quiet` | `10m` | No new park in the queue for this long; also the guard stability window |
+| `--quiet` | `10m` | No new park in the queue for this long; also the guard stability window and the access hold after a denied write |
 | `--job-rows` | `500` | Rows per merge job |
 | `--batch-size` | `25` | Server BatchSize per job |
 | `--job-deadline` | `5m` | From the later of the job's server StartTime and our first successful Describe to CancelDLQJob |
