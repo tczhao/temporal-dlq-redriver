@@ -154,9 +154,6 @@ func (l *Lane) round(ctx context.Context, o DrainOptions, d *DrainReport) DrainR
 		return DrainThrough
 	case t.Plan.Action.Kind == Merge:
 		return ""
-	case t.Plan.Action.Kind == Candidate:
-		// The range read yielded no rows: a namespace lookup failed.
-		return DrainReason(HoldRead)
 	case len(t.Plan.Escalations) > 0:
 		return stopped(t.Plan.Escalations[0].Reason, q, d)
 	case len(t.Plan.Holds) == 0:

@@ -24,7 +24,7 @@ Output
   Holds        per queue, every reason that applies: version | access | job | pace | quiet | startup | read | history | matching | worker
 ```
 
-`Decide` reads no clock and does no I/O; "now" is an input. It ignores dry-run: it always plans as if auto, and act decides whether to run it, so dry-run output is exactly what auto would do. An escalation is reported even while a hold applies. `LastSlowRead` is the last `Reader` call that failed or took over 1 s; a GetDLQTasks failure is the exception and counts in that queue's `ReadFailures` instead.
+`Decide` reads no clock and does no I/O; "now" is an input. It ignores dry-run: it always plans as if auto, and act decides whether to run it, so dry-run output is exactly what auto would do. An escalation is reported even while a hold applies. `LastSlowRead` is the last `Reader` call that failed or took over 1 s; a GetDLQTasks failure, or a GetNamespace failure for a row it returned, is the exception and counts in that queue's `ReadFailures` instead.
 
 ### Which queue acts
 
@@ -72,7 +72,7 @@ Then:
 | `pace` | `Now < PaceUntil`: a cleanup job ended less than 5 min (`--cleanup-pause`) ago | merges and refreshes in that queue |
 | `quiet` | `Now - LastMovedAt < Quiet` | lane actions in that queue |
 | `startup` | `Now - Started < Quiet`: the lane has not yet watched the guards for a full quiet window | lane actions in that queue |
-| `read` | the queue's last GetDLQTasks failed, or `Count > 0` with no rows read | that queue |
+| `read` | the queue's last read failed (GetDLQTasks, or GetNamespace for a row it returned), or `Count > 0` with no rows read | that queue |
 | `history` | G1 bad or unknown now; for lane actions also any bad or unknown G1 reading, or a `LastSlowRead`, in the last 10 min | every action |
 | `matching` | G3 bad or unknown now; for lane actions also within the last 10 min | every merge and refresh |
 | `worker` | G4 bad or unknown now; for lane actions also within the last 10 min | every merge |
@@ -134,7 +134,7 @@ So at the default attempts, outages from about 76 min to about 5 h 45 min heal o
 
 An error, a timeout, a missing ring, or no reading for 2 ticks counts as unknown, and unknown holds like bad.
 
-**Stability.** One reading is a moment. A lane action needs no bad or unknown reading of the guards it uses, and no `Reader` call that failed or took over 1 s, within the last 10 min. A GetDLQTasks failure holds only its queue (`read`). DescribeDLQJob is a `Writer` call, and its workflow query does not count toward the 1 s rule. Person drains use the current reading. Guards are read every tick while any front is fresh or exempt, so the window holds real readings, and every 30 s during a job wait ([inspect.md](inspect.md#cost-rules)). After a start the guards are unread, not bad: a guard hold means a bad, missing or recent bad reading. The 10 min the lane has not yet watched are the `startup` hold ([P10](#p10-a-start-holds-startup-not-the-guards)).
+**Stability.** One reading is a moment. A lane action needs no bad or unknown reading of the guards it uses, and no `Reader` call that failed or took over 1 s, within the last 10 min. A GetDLQTasks failure, or a GetNamespace failure for a row it returned, holds only its queue (`read`). DescribeDLQJob is a `Writer` call, and its workflow query does not count toward the 1 s rule. Person drains use the current reading. Guards are read every tick while any front is fresh or exempt, so the window holds real readings, and every 30 s during a job wait ([inspect.md](inspect.md#cost-rules)). After a start the guards are unread, not bad: a guard hold means a bad, missing or recent bad reading. The 10 min the lane has not yet watched are the `startup` hold ([P10](#p10-a-start-holds-startup-not-the-guards)).
 
 ### What DescribeCluster answers
 

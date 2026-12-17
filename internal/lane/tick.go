@@ -232,13 +232,11 @@ func (l *Lane) reread(ctx context.Context, q *Queue) {
 func (l *Lane) readFront(ctx context.Context, q *Queue) {
 	q.Front = nil
 	rows, _, ok := l.page(ctx, q, 1, nil)
-	if !ok || len(rows) == 0 {
+	if !ok || len(rows) == 0 || !l.lookup(ctx, &rows[0]) {
 		failed(q, false)
 		return
 	}
-	if l.lookup(ctx, &rows[0]) {
-		q.Front, q.ReadFailures = &rows[0], 0
-	}
+	q.Front, q.ReadFailures = &rows[0], 0
 }
 
 func (l *Lane) readRange(ctx context.Context, q *Queue, limit int) {
@@ -263,6 +261,7 @@ func (l *Lane) readRange(ctx context.Context, q *Queue, limit int) {
 	}
 	for i := range rows {
 		if !l.lookup(ctx, &rows[i]) {
+			failed(q, true)
 			return
 		}
 	}
@@ -283,6 +282,8 @@ func (l *Lane) page(ctx context.Context, q *Queue, size int, token []byte) ([]Ro
 	return rows, next, err == nil
 }
 
+// lookup, like page, counts a slow GetNamespace toward the slow-read hold but
+// not a failed one: the caller counts that as a failed read of the row's queue.
 func (l *Lane) lookup(ctx context.Context, r *Row) bool {
 	if !r.Decodable {
 		return true
@@ -293,7 +294,7 @@ func (l *Lane) lookup(ctx context.Context, r *Row) bool {
 		start := l.now()
 		var err error
 		found, err = l.r.GetNamespace(ctx, id)
-		l.observe(start, err)
+		l.observe(start, nil)
 		if err != nil {
 			return false
 		}

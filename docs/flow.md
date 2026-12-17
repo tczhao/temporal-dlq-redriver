@@ -67,7 +67,7 @@ The wait in step 6 is a blocking wait inside one action, not a second tick rate.
 | queue | read failures in a row at the current min | 0 |
 | queue | notBefore, and the end of the cleanup pause | none |
 | guard | time of the last reading, and of the last bad or unknown one | unread; `startup` holds lane actions for one quiet window from process start |
-| lane | time of the last `Reader` call that failed or took over 1 s | none |
+| lane | time of the last `Reader` call that took over 1 s, or failed other than GetDLQTasks or GetNamespace | none |
 | run | repeat map: run to {merged, refreshed or refresh failed, at, each in-scope queue's last ID then, oldest visibility_time}, dropped after 24 h | lost: an accepted risk |
 | lane | running job: token, max ID, deadline | the next pre-check on that queue sees the job running |
 
@@ -136,13 +136,13 @@ Blocked is the only escalated state. It clears itself when the rows leave; there
 |---|---|---|
 | Lane process | No detection, no action. Rows stay durable in the DLQ, and the server's `dlq_writes` still feeds alert 1 | Restart re-derives everything; the first action comes after a full quiet window. Alert 4 after 10 min |
 | Frontend | Every call fails; no good probe | Alert 4 keys on the last good probe |
-| History unhealthy, database slow | G1 trips at 500 ms average persistence latency; any `Reader` call that fails or takes over 1 s holds lane actions for 10 min; a bad G1 reading during our job cancels it; parks continue | Resumes once readings are clean for 10 min and the queue is quiet |
+| History unhealthy, database slow | G1 trips at 500 ms average persistence latency; any `Reader` call that takes over 1 s, or fails other than GetDLQTasks or GetNamespace, holds lane actions for 10 min; a failed GetDLQTasks or GetNamespace holds its queue `read` ([inspect.md](inspect.md#the-read-step)); a bad G1 reading during our job cancels it; parks continue | Resumes once readings are clean for 10 min and the queue is quiet |
 | Matching down | G3 holds every merge and refresh: the merge job is itself a system workflow (`admin_handler.go:2113-2117`) | Resumes as above |
 | Worker service down | G4 holds new merges. A running job stalls, and DescribeDLQJob fails because it runs a workflow query (`admin_handler.go:2143-2194`) | At the deadline CancelDLQJob terminates the job with no worker (`admin_handler.go:2196-2215`). Two failures in a row escalate `merge-failed` |
 | Job terminated mid-batch | Rows re-enqueued but not yet deleted stay in the DLQ; the next merge re-adds them | History tasks are at-least-once; duplicates are dropped or rejected ([execute.md](execute.md#what-the-server-gives-us)) |
 | A person's tdbg merge or purge on the same queue | Our pre-check sees it RUNNING, even a tdbg merge whose default max equals ours | Foreign: wait it out with notBefore +5 min, never cancel |
 | A namespace deleted with rows still parked | AddTasks fails NotFound, which fails any job that covers those rows ([inspect.md](inspect.md#what-the-server-gives-us)) | GetNamespace marks the rows `odd` before any merge; a person purges them |
-| A queue that can't be read | GetDLQTasks fails, for example on an undecodable row | Hold `read` on that queue only; three failures in a row at one min escalate it `odd` |
+| A queue that can't be read | GetDLQTasks fails, for example on an undecodable row, or GetNamespace fails for a row it returned | Hold `read` on that queue only; three failures in a row at one min escalate it `odd` |
 | A write denied: PermissionDenied, Unauthenticated, Unimplemented | Hold `access` for one quiet window from the latest denial, then try the next write; counted in `temporal_dlq_admin_errors_total` | Fix the credentials or authorizer; no restart needed |
 | Server version outside the tested range | Hold `version`: dry-run | Upgrade the lane, or `--allow-untested-version` |
 | Two instances | Each can run a job on a different queue; the server allows one job per queue, and refresh is idempotent | An accepted risk, below |
