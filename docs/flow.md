@@ -134,8 +134,8 @@ Blocked is the only escalated state. It clears itself when the rows leave; there
 
 | Down or broken | What happens | Recovery |
 |---|---|---|
-| Lane process | No detection, no action. Rows stay durable in the DLQ, and the server's `dlq_writes` still feeds alert 1 | Restart re-derives everything; the first action comes after a full quiet window. Alert 4 after 10 min |
-| Frontend | Every call fails; no good probe | Alert 4 keys on the last good probe |
+| Lane process | No detection, no action. Rows stay durable in the DLQ, and the server's `dlq_writes` still feeds alert 1 | Restart re-derives everything; the first action comes after a full quiet window. Alert 4 about a minute after the target goes down or away, or about 16 min after the last good probe while the process runs but cannot probe: 900 s, then `for: 1m` |
+| Frontend | Every call fails; no good probe. A lane started during the outage serves `/metrics` and asks DescribeCluster once a tick until it answers ([F6](#f6-a-lane-started-during-a-frontend-outage-waits)) | Alert 4 about 16 min after the last good probe. A lane started during the outage has none, so its probe timestamp is 0 and alert 4 fires about a minute after its first scrape; its quiet window starts when DescribeCluster answers |
 | History unhealthy, database slow | G1 trips at 500 ms average persistence latency; any `Reader` call that fails or takes over 1 s holds lane actions for 10 min; a bad G1 reading during our job cancels it; parks continue | Resumes once readings are clean for 10 min and the queue is quiet |
 | Matching down | G3 holds every merge and refresh: the merge job is itself a system workflow (`admin_handler.go:2113-2117`) | Resumes as above |
 | Worker service down | G4 holds new merges. A running job stalls, and DescribeDLQJob fails because it runs a workflow query (`admin_handler.go:2143-2194`) | At the deadline CancelDLQJob terminates the job with no worker (`admin_handler.go:2196-2215`). Two failures in a row escalate `merge-failed` |
@@ -224,6 +224,18 @@ Backlogs drain through `drain`, which runs jobs back to back. **Would change if*
 | Per-action write flags | More combinations to test |
 
 **Would change if** adopters want auto-merge long before auto-refresh.
+
+### F6. A lane started during a frontend outage waits
+
+`run` needs DescribeCluster before its first tick: the cluster name decides which queues are in scope ([inspect.md](inspect.md#scope)).
+
+| Option | Cost |
+|---|---|
+| **Serve `/metrics`, then ask DescribeCluster once a tick until it answers (chosen 17 Dec 2026)** | A wrong address or bad credentials no longer crash-loop the pod. It stays running, and only alert 4, `temporal_dlq_admin_errors_total{method="DescribeCluster"}` and the `admin error` log line, which names the method and the code, say why. Flags and TLS files are still checked before the wait, so those mistakes still exit at once |
+| Exit, and let Kubernetes restart the pod | Crash-loop backoff reaches 5 min, so the quiet window can start up to 5 min after the frontend answers, and nothing serves `/metrics` in between |
+| Start the lane before DescribeCluster answers | Every tick before the answer needs a path with no scope |
+
+`plan` and `drain` still fail at once: a person runs them and reads the error. **Would change if** a lane left waiting on a bad address or credentials goes unnoticed where a crash loop would have been seen; then exit after a number of failed ticks.
 
 ## Tests, in TDD order
 
