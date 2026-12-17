@@ -95,6 +95,7 @@ No Role or RoleBinding. The chart creates no Secret. Pod security: `runAsNonRoot
 | Image | `ghcr.io/tczhao/temporal-dlq-redriver:vX.Y.Z`, multi-arch (amd64, arm64): a static Go binary (`CGO_ENABLED=0`, `-trimpath`, `main.version` from the tag) on `gcr.io/distroless/static-debian13:nonroot`. Both base images are pinned by digest. The release notes give the image digest; deploy by digest |
 | Binaries | `temporal-dlq-redriver-<os>-<arch>` for linux and darwin, amd64 and arm64, with `checksums.txt` (sha256), on the GitHub release: `drain` runs on an operator's machine |
 | Chart | `deploy/chart`, packaged with version `X.Y.Z` and `appVersion` `vX.Y.Z`, so its default image tag is the image of the same release; pushed to `oci://ghcr.io/tczhao/charts` |
+| Release notes | In order: the body of the tag's message, the tested server range, the image digest, and GitHub's list of the pull requests merged since the last release ([O6](#o6-release-notes-come-from-the-tag-and-the-pull-request-titles)) |
 | Server range | The release notes state the tested range, read from `testedMinor` in `internal/lane/tick.go`, the range the version gate allows: v1.30.x |
 | Build | Go from `go.mod`, 1.26.11, in CI and in the image's build stage. The server module needs `go 1.25.8` or later (`go.mod:3`) |
 | Licences | `LICENSE` (MIT) and `THIRD_PARTY_NOTICES`, at `/` in the image and on the release. `scripts/notices.sh` writes the notices: for every module `go list -deps` finds in the binary, its path, version, licence and NOTICE files from the module cache, MIT for `go.temporal.io/server` (the proto packages compiled in) and `go.temporal.io/api`. It fails if a module has no licence file |
@@ -103,7 +104,7 @@ No Role or RoleBinding. The chart creates no Secret. Pod security: `runAsNonRoot
 To cut a release:
 
 1. Dry-run the release on the commit: `gh workflow run release.yml --ref main`, and wait for green. It runs the e2e matrix, builds everything and pushes nothing. The tag run gates on e2e too; the dry run finds a failure before a tag exists.
-2. Tag the commit and push the tag: `git tag vX.Y.Z <sha>`, `git push origin vX.Y.Z`. The publish job refuses a tag whose commit is not on `main`.
+2. Tag the commit and push the tag: `git tag -s vX.Y.Z <sha> -F <file>`, `git push origin vX.Y.Z`. The file's first line is a summary; after a blank line, say what a person must do to upgrade, such as copying changed alert rules: the release notes open with it. Git drops lines that start with `#`, so use bold text, not headings. The publish job refuses a tag whose commit is not on `main`.
 3. If an e2e leg or the publish job fails, re-run the failed jobs, or run `gh workflow run release.yml --ref vX.Y.Z -f publish=true`, which runs e2e again first. If an e2e leg still fails on a re-run, the tagged commit is broken: fix it on `main` and cut a new tag. The failed tag published nothing.
 
 ## Telemetry
@@ -334,6 +335,18 @@ Not expected to change: it is a security default.
 In auto a cleanup backlog drains at about 1,100 rows an hour, for hours, and its hold reads 1 between merges and 0 on each merge tick (`internal/lane/act.go:52-54`): the shape that alert 5's 10 min max bridges for a foreign job, while the lane acts as designed. Owner decision, 17 Dec 2026.
 
 **Would change if** `temporal_dlq_holds` and `temporal_dlq_actions_total` gain a `task_category` label, so a rule can tell a queue that merges from one that is stuck.
+
+### O6. Release notes come from the tag and the pull request titles
+
+| Option | Cost |
+|---|---|
+| **The tag's message, then GitHub's generated list (chosen)** | A change pushed to `main` without a pull request is not listed; there is no `CHANGELOG.md` |
+| release-please | A third-party action with write access, commit prefixes on every pull request, tags that are not signed by a person, and a token of its own so that its tags start `release.yml` |
+| A `CHANGELOG.md` edited in each pull request | Parallel pull requests conflict on it |
+
+A list of titles cannot say what an upgrade needs, so a person writes that in the tag's message. The version number stays a person's choice too.
+
+**Would change if** releases come often enough that choosing the number and tagging by hand slow them down.
 
 ## Tests, in TDD order
 
