@@ -86,7 +86,7 @@ It starts in dry-run. Read its plan in the logs, then `--set mode=auto`. Without
 Container, against a local dev server without TLS:
 
 ```sh
-docker run --rm ghcr.io/tczhao/temporal-dlq-redriver:v0.2.0 plan --address host.docker.internal:7233 --insecure
+docker run --rm ghcr.io/tczhao/temporal-dlq-redriver:v0.3.0 plan --address host.docker.internal:7233 --insecure
 ```
 
 Binary: download `temporal-dlq-redriver-<os>-<arch>` from [Releases](../../releases) and check it against `checksums.txt`.
