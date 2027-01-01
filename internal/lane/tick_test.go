@@ -152,6 +152,57 @@ func TestGuardsAreReadOnlyWhileAFrontIsFreshOrExempt(t *testing.T) {
 	}
 }
 
+// policy.md, P11: an old front stops the guard reads, so once a person clears it the quiet window starts over; one good reading does not vouch for the last 10 min.
+func TestRowsBehindAClearedFrontWaitAWatchedQuietWindow(t *testing.T) {
+	q := queued(lane.Transfer, append(rows(1, 5, activity, oldAge), rows(6, 10, activity, freshAge)...))
+	f := newFake(q)
+	l := auto(f)
+	afterQuiet(t, l, f)
+	f.down[lane.HoldMatching] = true
+	tick(t, l, f, 30*time.Second)
+	f.down = map[lane.HoldReason]bool{}
+	q.rows = q.rows[5:]
+
+	for waited := time.Duration(0); waited < 10*time.Minute; waited += 30 * time.Second {
+		r := tick(t, l, f, 30*time.Second)
+		if want := (lane.Plan{Holds: holds(transferQ, lane.HoldQuiet)}); !reflect.DeepEqual(r.Plan, want) {
+			t.Fatalf("%v after the old rows left: plan %+v, want %+v", waited, r.Plan, want)
+		}
+	}
+	if r := tick(t, l, f, 30*time.Second); !reflect.DeepEqual(r.Plan.Action, merge(lane.Transfer, 6, 10, 5)) || r.Result != lane.ResultOK {
+		t.Errorf("a watched quiet window later: action %+v, result %q, want a merge that ends ok", r.Plan.Action, r.Result)
+	}
+}
+
+// policy.md, P11: guards are one reading for the whole lane, so another queue's fresh front keeps them watched.
+func TestAnotherQueuesFreshFrontKeepsTheGuardsWatched(t *testing.T) {
+	q := queued(lane.Transfer, append(rows(1, 5, activity, oldAge), rows(6, 10, activity, 2*time.Hour)...))
+	f := newFake(q, queued(lane.Timer, rows(1, 7, userTimer, freshAge)))
+	l := dryRun(f)
+	afterQuiet(t, l, f)
+	q.rows = q.rows[5:]
+	if r := tick(t, l, f, 30*time.Second); !reflect.DeepEqual(r.Plan, lane.Plan{Action: merge(lane.Transfer, 6, 10, 5)}) {
+		t.Errorf("plan = %+v, want the transfer merge at once", r.Plan)
+	}
+}
+
+// inspect.md, the read step: a front that could not be read keeps the guard reads going, so one failed read costs its tick, not a new quiet window.
+func TestAFailedFrontReadKeepsTheGuardsWatched(t *testing.T) {
+	q := queued(lane.Transfer, rows(1, 10, activity, freshAge))
+	f := newFake(q)
+	l := dryRun(f)
+	afterQuiet(t, l, f)
+	q.rows = q.rows[5:]
+	f.readErr[lane.Transfer] = status.Error(codes.Unavailable, "")
+	if r := tick(t, l, f, 30*time.Second); !reflect.DeepEqual(r.Plan, lane.Plan{Holds: holds(transferQ, lane.HoldRead)}) {
+		t.Errorf("failed read: plan = %+v, want hold read only", r.Plan)
+	}
+	delete(f.readErr, lane.Transfer)
+	if r := tick(t, l, f, 30*time.Second); !reflect.DeepEqual(r.Plan, lane.Plan{Action: merge(lane.Transfer, 6, 10, 5)}) {
+		t.Errorf("read again: plan = %+v, want the merge at once", r.Plan)
+	}
+}
+
 // inspect.md:34: "pages of 100, up to 5 pages, keeping the first 500 rows", and test 7 (inspect.md:129); execute.md:54 and :66: the pre-check before MergeDLQTasks, then "Poll `DescribeDLQJob(token)` every 5 s"; execute.md:227-229, tests 2 to 4.
 func TestACandidateIsRangeReadThenMerged(t *testing.T) {
 	f := newFake(queued(lane.Transfer, rows(1, 600, activity, freshAge)))

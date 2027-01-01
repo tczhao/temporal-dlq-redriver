@@ -70,6 +70,7 @@ type Lane struct {
 	w       Writer
 	o       Options
 	started time.Time
+	watched time.Time
 	version string
 	queues  []Queue
 	guards  Guards
@@ -109,9 +110,14 @@ func (l *Lane) Tick(ctx context.Context) Report {
 		l.reread(ctx, &l.queues[i])
 	}
 	plan := Decide(l.input())
-	if fresh(l.queues, plan) {
+	if unblocked(l.queues, plan) {
+		if l.watched.IsZero() {
+			l.watched = now
+		}
 		l.readGuards(ctx)
 		plan = Decide(l.input())
+	} else {
+		l.watched = time.Time{}
 	}
 	for range l.queues {
 		if plan.Action.Kind != Candidate {
@@ -132,6 +138,7 @@ func (l *Lane) input() Input {
 	return Input{
 		Now:        l.now(),
 		Started:    l.started,
+		Watched:    l.watched,
 		Queues:     l.queues,
 		Repeat:     l.repeat,
 		Guards:     l.guards,
@@ -317,9 +324,11 @@ func (l *Lane) observe(start time.Time, err error) {
 	}
 }
 
-func fresh(qs []Queue, p Plan) bool {
+// unblocked says a queue has rows no escalation covers: its front is fresh or
+// exempt, or its last read failed.
+func unblocked(qs []Queue, p Plan) bool {
 	return slices.ContainsFunc(qs, func(q Queue) bool {
-		return q.Front != nil && !slices.ContainsFunc(p.Escalations, func(e Escalation) bool { return e.Queue == q.Name })
+		return q.Count > 0 && !slices.ContainsFunc(p.Escalations, func(e Escalation) bool { return e.Queue == q.Name })
 	})
 }
 

@@ -15,7 +15,7 @@ Input
           Rows [] {ID, Type, Run, VisibilityTime, Odd}     the cached front, or the range read this tick
   Repeat  run -> {Kind: merged | refreshed | refresh-failed, At, Last[category], OldestDue}
   Guards  History, Matching, Worker: ok | bad | unknown, with ReadAt; LastBad per guard; LastSlowRead
-  Lane    Started, VersionOK, LastDenied, Mode (lane | drain), Through (drain)
+  Lane    Started, Watched, VersionOK, LastDenied, Mode (lane | drain), Through (drain)
   Config  Cutoff 6h, Quiet 10m, JobRows 500, CleanupRows 100, RepeatWindow 24h, Tick 30s
 
 Output
@@ -70,7 +70,7 @@ Then:
 | `access` | a write was denied in the last 10 min, in drain too | every write |
 | `job` | `Now < NotBefore`: a foreign or unconfirmed job is being waited out | merges and refreshes in that queue |
 | `pace` | `Now < PaceUntil`: a cleanup job ended less than 5 min (`--cleanup-pause`) ago | merges and refreshes in that queue |
-| `quiet` | `Now - LastMovedAt < Quiet` | lane actions in that queue |
+| `quiet` | `Now - LastMovedAt < Quiet`, or `Now - Watched < Quiet`: the guards have been read every tick for less than that ([P11](#p11-the-quiet-window-counts-only-watched-time)) | lane actions in that queue |
 | `startup` | `Now - Started < Quiet`: the lane has not yet watched the guards for a full quiet window | lane actions in that queue |
 | `read` | the queue's last read failed (GetDLQTasks, or GetNamespace for a row it returned), or `Count > 0` with no rows read | that queue |
 | `history` | G1 bad or unknown now; for lane actions also any bad or unknown G1 reading, or a `LastSlowRead`, in the last 10 min | every action |
@@ -134,7 +134,7 @@ So at the default attempts, outages from about 76 min to about 5 h 45 min heal o
 
 An error, a timeout, a missing ring, or no reading for 2 ticks counts as unknown, and unknown holds like bad.
 
-**Stability.** One reading is a moment. A lane action needs no bad or unknown reading of the guards it uses, and no `Reader` call that failed or took over 1 s, within the last 10 min. A GetDLQTasks failure, or a GetNamespace failure for a row it returned, holds only its queue (`read`). DescribeDLQJob is a `Writer` call, and its workflow query does not count toward the 1 s rule. Person drains use the current reading. Guards are read every tick while any front is fresh or exempt, so the window holds real readings, and every 30 s during a job wait ([inspect.md](inspect.md#cost-rules)). After a start the guards are unread, not bad: a guard hold means a bad, missing or recent bad reading. The 10 min the lane has not yet watched are the `startup` hold ([P10](#p10-a-start-holds-startup-not-the-guards)).
+**Stability.** One reading is a moment. A lane action needs no bad or unknown reading of the guards it uses, and no `Reader` call that failed or took over 1 s, within the last 10 min. A GetDLQTasks failure, or a GetNamespace failure for a row it returned, holds only its queue (`read`). DescribeDLQJob is a `Writer` call, and its workflow query does not count toward the 1 s rule. Person drains use the current reading. Guards are read every tick while any front is fresh or exempt, and every 30 s during a job wait ([inspect.md](inspect.md#cost-rules)). Behind an escalated front nobody reads them, so when reads start again the quiet window does too: it always holds real readings ([P11](#p11-the-quiet-window-counts-only-watched-time)). After a start the guards are unread, not bad: a guard hold means a bad, missing or recent bad reading. The 10 min the lane has not yet watched are the `startup` hold ([P10](#p10-a-start-holds-startup-not-the-guards)).
 
 ### What DescribeCluster answers
 
@@ -293,6 +293,18 @@ It reuses `--quiet`, the window that guards and slow reads already hold for, so 
 
 **Would change if** guard readings outlive a restart.
 
+### P11. The quiet window counts only watched time
+
+While every queue with rows is escalated, the lane reads no guards. When a person then clears an old front, the rows behind it have often been quiet for hours, and the first good reading says nothing about the 10 min before it.
+
+| Option | Cost |
+|---|---|
+| **Hold `quiet` until the guards have been read every tick for one quiet window (chosen)** | After a person clears a front, the fresh rows behind it wait up to one more quiet window. None if another queue kept the guards read |
+| Read the guards every tick while any row is parked | A stuck backlog costs 2 more calls a tick, one of them a fan-out to every history host, for as long as it waits for a person |
+| A hold reason of its own | One more value in `temporal_dlq_holds{reason}`, and one more line on every fresh park, for a wait that ends by itself like `quiet` |
+
+**Would change if** people often clear fronts just before the rows behind them reach the cutoff.
+
 ## Tests, in TDD order
 
 Table tests through the public `Decide`, and through the repeat-map update after an outcome, with literal inputs and no fakes:
@@ -323,7 +335,7 @@ Table tests through the public `Decide`, and through the repeat-map update after
 24. Several holds at once on one queue: every reason is reported.
 25. Stability: a bad guard reading or a `Reader` call over 1 s within 10 min holds a lane action; a drain uses the current reading and skips cutoff, quiet and `startup`.
 26. `LastSlowRead` this tick, from a range page that took 1.2 s: hold `history`, no action this tick.
-27. A guard read last tick but not this tick: not unknown. No reading for 2 ticks: unknown, held.
+27. A guard read last tick but not this tick: not unknown. No reading for 2 ticks: unknown, held. Guards unread behind an old front that a person then clears: hold `quiet` for a full window from the first new reading.
 28. A visibility front 30 d old (exempt) and a transfer front 2 h old: the transfer queue is the candidate.
 29. The first queue in order held `quiet`, the second ready: the second acts.
 30. Drain with an odd row mid-range: `Max` is the row before it, and the odd row is reported. Drain with `Through` above `Last`: `Max` is at most `Last`.

@@ -177,7 +177,11 @@ type Input struct {
 	Now time.Time
 	// Started is when the lane started: it has no guard readings from the
 	// quiet window before that, so lane actions wait one out.
-	Started    time.Time
+	Started time.Time
+	// Watched is the first of the ticks in a row that read the guards. They go
+	// unread behind an escalated front, and the quiet window counts only time
+	// they were read.
+	Watched    time.Time
 	Queues     []Queue
 	Repeat     map[RunKey]RepeatEntry
 	Guards     Guards
