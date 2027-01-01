@@ -69,7 +69,7 @@ flowchart LR
 - Needs only gRPC access to the frontend's AdminService, with a system admin claim. No Kubernetes API access, no stored state.
 - Leans on Temporal itself: a merge runs as the server's own workflow, `temporal-sys-dlq-workflow`, with one fixed workflow ID per queue. That ID is the lock, so the redriver and a person with `tdbg` can't run two jobs on one queue, and a query on that workflow reports progress. A run that parks again is refreshed, which rebuilds its tasks from the workflow's state.
 
-Tested against Temporal server v1.30.x, v1.31.x and v1.32.x on Postgres and Cassandra.
+Tested against Temporal server v1.30.x, v1.31.x, v1.32.x and v1.33.x on Postgres and Cassandra.
 
 ## Install
 
