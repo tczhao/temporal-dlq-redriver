@@ -1,0 +1,39 @@
+name: dependabot merge
+
+# CI doesn't run e2e on pull requests. On Dependabot's this does, then merges
+# the commit it tested. A commit pushed by anyone else is left for a person.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    uses: ./.github/workflows/e2e.yml
+
+  merge:
+    needs: e2e
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: ci passed on this commit
+        run: |
+          ci="$(gh run list --workflow ci.yml --event pull_request --commit "$HEAD" --limit 1 --json conclusion --jq '.[0].conclusion')"
+          echo "ci: ${ci:-no finished run}"
+          [ "$ci" = success ]
+      - name: merge
+        run: gh pr merge "$PR" --squash --match-head-commit "$HEAD"
