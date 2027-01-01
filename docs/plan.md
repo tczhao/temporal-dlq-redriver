@@ -86,6 +86,7 @@ Every adopter starts with a backlog, so drain and the age exemptions are product
 - **1 Dec 2026.** Licence changed to MIT, copyright "the temporal-dlq-redriver authors". v0.1.0 was released under Apache-2.0; later releases are MIT.
 - **17 Dec 2026.** Server v1.31 and v1.32 join v1.30 in the tested range, each with its own e2e legs. The proto packages stay pinned at v1.30.8: the newer ones only add fields ([docs/operate.md](operate.md#server-131-and-132)).
 - **2 Jan 2027.** Server v1.33 joins the tested range, with its own e2e legs ([docs/operate.md](operate.md#server-133)).
+- **2 Jan 2027.** Dependabot opens one grouped pull request a week, and a weekly check reports Temporal releases missing from the e2e matrix ([docs/operate.md](operate.md#release)).
 
 ## Open
 

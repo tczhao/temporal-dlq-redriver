@@ -1,0 +1,37 @@
+name: temporal releases
+
+# Dependabot can't read the server versions in the e2e matrix. This fails, and
+# GitHub mails the owner, when Temporal has a release the matrix doesn't run.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the e2e matrix runs the newest patch of every minor
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pinned="$(sed -n 's/^ *server: \([0-9.]*\)@.*/\1/p' .github/workflows/e2e.yml | sort -V)"
+          newest="$(gh api 'repos/temporalio/temporal/releases?per_page=100' --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' |
+            sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -rV | awk -F. '!seen[$1 "." $2]++')"
+          [ -n "$pinned" ] && [ -n "$newest" ]
+          oldest="$(head -n 1 <<<"$pinned")"
+          missing=0
+          for v in $newest; do
+            [ "$(printf '%s\n' "$oldest" "$v" | sort -V | head -n 1)" = "$oldest" ] || continue
+            grep -qxF "$v" <<<"$pinned" && continue
+            echo "::error file=.github/workflows/e2e.yml::Temporal $v is not in the e2e matrix"
+            missing=1
+          done
+          exit "$missing"

@@ -1,0 +1,47 @@
+version: 2
+
+# One pull request a week for everything, so one e2e run covers it. CI does not
+# run e2e on a pull request: dispatch it on the branch before merging.
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: weekly
+
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
+    allow:
+      - dependency-type: all
+    ignore:
+      # Pinned to the oldest tested server minor (docs/plan.md, Decided).
+      - dependency-name: go.temporal.io/server
+      - dependency-name: go.temporal.io/api
+
+  - package-ecosystem: github-actions
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
+
+  - package-ecosystem: docker
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
+    ignore:
+      # A new Go minor is a step to take by hand, with go.mod.
+      - dependency-name: golang
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  - package-ecosystem: docker-compose
+    directories: [/test/e2e, /examples/demo]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
+    ignore:
+      - dependency-name: golang
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      # The e2e databases stay on Postgres 16 and Cassandra 4.1.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
+      - dependency-name: cassandra
+        update-types: [version-update:semver-major, version-update:semver-minor]
