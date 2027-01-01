@@ -83,10 +83,16 @@ helm install dlq oci://ghcr.io/tczhao/charts/temporal-dlq-redriver \
 
 It starts in dry-run. Read its plan in the logs, then `--set mode=auto`. Without `--version` this installs the newest release; in production pin one from [Releases](../../releases), which also says what to do when upgrading.
 
-Container, against a local dev server without TLS:
+Container, against a local dev server without TLS, with Docker Desktop:
 
 ```sh
 docker run --rm ghcr.io/tczhao/temporal-dlq-redriver:v0.4.0 plan --address host.docker.internal:7233 --insecure
+```
+
+On Linux, where the dev server listens only on localhost, share the host's network:
+
+```sh
+docker run --rm --network host ghcr.io/tczhao/temporal-dlq-redriver:v0.4.0 plan --address localhost:7233 --insecure
 ```
 
 Binary: download `temporal-dlq-redriver-<os>-<arch>` from [Releases](../../releases) and check it against `checksums.txt`.
