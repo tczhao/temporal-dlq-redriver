@@ -15,7 +15,7 @@ const pageSize = 100
 
 // testedMinors are the server minors the e2e matrix runs; release.yml reads
 // this line for the release notes.
-var testedMinors = []string{"1.30", "1.31", "1.32"}
+var testedMinors = []string{"1.30", "1.31", "1.32", "1.33"}
 
 type Clock interface {
 	Now() time.Time

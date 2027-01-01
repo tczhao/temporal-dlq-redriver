@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         db: [postgres, cassandra]
-        minor: ["1.30", "1.31", "1.32"]
+        minor: ["1.30", "1.31", "1.32", "1.33"]
         include:
           - db: postgres
             compose: compose.yaml
@@ -43,6 +43,9 @@ jobs:
           - minor: "1.32"
             server: 1.32.3@sha256:58396de462cc6bba5fc9590412ca1a1e7a112f2a1ae048b1db93b0ca5d8aa3a3
             admin-tools: 1.32.3@sha256:3543f8b37ea077e2a220e56644ddb87024ad1b4311d217de57faed0b49ef40d5
+          - minor: "1.33"
+            server: 1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
+            admin-tools: 1.33.0@sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f
     env:
       COMPOSE_FILE: ${{ matrix.compose }}
       E2E_DB: ${{ matrix.db }}
