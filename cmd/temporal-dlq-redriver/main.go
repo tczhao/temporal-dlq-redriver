@@ -129,6 +129,11 @@ func parse(command string, args []string, stderr io.Writer) (config, error) {
 	if err := fs.Parse(args); err != nil {
 		return config{}, err
 	}
+	// The flag package reads `--write false` as `--write` and stops at the
+	// stray argument, dropping every flag after it.
+	if fs.NArg() > 0 {
+		return config{}, fmt.Errorf("unexpected argument %q: only flags are taken, and an on/off flag takes its value as --flag=false", fs.Arg(0))
+	}
 	if err := validate(command, c); err != nil {
 		return config{}, err
 	}

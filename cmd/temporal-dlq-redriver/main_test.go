@@ -218,6 +218,35 @@ func TestInvalidFlagsFailWithAClearMessage(t *testing.T) {
 	}
 }
 
+// operate.md, Configuration: "An argument that is not a flag is refused". Go's flag package reads `--write false` as `--write` and stops there, so the flags after it would be dropped too.
+func TestAStrayArgumentIsRefused(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"drain", "--address", "frontend:7233", "--category", "1", "--through", "1700", "--write", "false"}, `"false"`},
+		{[]string{"run", "--address", "frontend:7233", "--insecure", "true", "--mode", "auto"}, `"true"`},
+		{[]string{"run", "--address", "frontend:7233", "auto"}, `"auto"`},
+		{[]string{"plan", "frontend:7233"}, `"frontend:7233"`},
+	}
+	for _, c := range cases {
+		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
+			got, err := parse(c.args[0], c.args[1:], io.Discard)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("parse gave write=%v mode=%s and error %v, want an error naming %s", got.write, got.mode, err, c.want)
+			}
+		})
+	}
+}
+
+// operate.md, Configuration: "an on/off flag takes its value after `=`".
+func TestAnOnOffFlagTakesItsValueAfterEquals(t *testing.T) {
+	got, err := parse("drain", []string{"--address", "frontend:7233", "--category", "1", "--through", "1700", "--write=false"}, io.Discard)
+	if err != nil || got.write {
+		t.Errorf("--write=false gave write=%v and error %v, want false and no error", got.write, err)
+	}
+}
+
 // execute.md:115-116: `drain --category <id> --through <message-id> [--write]`; execute.md:119: "using the same connection flags as the lane"; operate.md:150: its jobs follow the tuning flags. Message ID 0 is the server's first (common/persistence/queue_v2.go:13).
 func TestDrainFlags(t *testing.T) {
 	planned := defaults

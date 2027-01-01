@@ -45,6 +45,8 @@ The lane dials one frontend, TLS-verified unless `--insecure`, with an optional 
 | `--through` | none | `drain` only: the last message ID to merge; clamped to the queue's last ID |
 | `--write` | off | `drain` only: merge; without it `drain` prints the plan |
 
+An argument that is not a flag is refused, and an on/off flag takes its value after `=`: `--write=false`, not `--write false`.
+
 **Constants, not flags:** two failed or cancelled jobs in a row for `merge-failed`; three read failures in a row at one min for `odd`; a guard with no reading for 2 ticks is unknown; guards every 30 s during a job wait; `NotBefore` of 5 min after a foreign job; drain's plan reads at most 10 pages of 100.
 
 **Time to park is per cluster.** It depends on `history.TaskDLQUnexpectedErrorAttempts` (default 70, about 76 min with back-off up to 3 min; `common/dynamicconfig/constants.go:2515-2519` at v1.30.8). A cluster with another value parks sooner or later, so its rows reach the cutoff after a different time in the DLQ. Terminal errors park on the first failure whatever the setting.
@@ -200,7 +202,7 @@ Drain moves about 1,000 to 3,000 rows a minute (estimate); cleanup rows about 1,
 
 ### A long hold
 
-Alert 5 names the reason. The running lane logs a `hold` line with `task_category` and `reason` each time a hold starts (`internal/telemetry/telemetry.go:255-256`), and its `/metrics` shows whether the hold is still on (`temporal_dlq_holds{reason}`). `temporal-dlq-redriver plan` shows `version` and `read` as the lane sees them; for every other reason, `/metrics` is the check. `plan` starts a fresh lane with no `Writer` (`cmd/temporal-dlq-redriver/main.go:193-198`): its other holds are those of a lane that has just started, and it never shows `job`, `access` or `pace`, which come only from a write's answer, because its act step returns before the ownership pre-check (`internal/lane/act.go:25-27`). The alert can fire, or keep firing, up to 10 min after a hold clears; once `temporal_dlq_holds` reads 0 for the reason, the alert resolves by itself.
+Alert 5 names the reason. The running lane logs a `hold` line with `task_category` and `reason` each time a hold starts (`internal/telemetry/telemetry.go:255-256`), and its `/metrics` shows whether the hold is still on (`temporal_dlq_holds{reason}`). `temporal-dlq-redriver plan` shows `version` and `read` as the lane sees them; for every other reason, `/metrics` is the check. `plan` starts a fresh lane with no `Writer` (`cmd/temporal-dlq-redriver/main.go:198-203`): its other holds are those of a lane that has just started, and it never shows `job`, `access` or `pace`, which come only from a write's answer, because its act step returns before the ownership pre-check (`internal/lane/act.go:25-27`). The alert can fire, or keep firing, up to 10 min after a hold clears; once `temporal_dlq_holds` reads 0 for the reason, the alert resolves by itself.
 
 | Reason | Do |
 |---|---|
