@@ -177,7 +177,8 @@ func TestWorkerGuardAndStuckJobs(t *testing.T) {
 			}
 			mustCompose(t, "unpause", "worker")
 			p.waitLogs(t, time.Minute, merge("cancelled"), i)
-			after = time.Now()
+			// Not the time now: the lane may have started the next job already.
+			after = job.GetStartTime().AsTime()
 		}
 		p.waitLog(t, time.Minute, map[string]string{"msg": "escalation", "task_category": "transfer", "reason": "merge-failed"})
 		if n := p.actions(t, "merge", "failed"); n != 0 {
