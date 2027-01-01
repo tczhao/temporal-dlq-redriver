@@ -360,6 +360,66 @@ func TestABadG1ReadingCancelsWithoutCountingAFailure(t *testing.T) {
 	}
 }
 
+// execute.md, Outcomes: a job that ends `failed` or `cancelled` may have merged part of its range, so the runs whose rows min has passed are remembered as after `ok`; test 8a.
+func TestRowsAnUnfinishedJobMergedAreRemembered(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		job  jobPlan
+		want lane.Result
+	}{
+		{"cancelled on a bad G1 reading", jobPlan{badAfter: time.Minute, reached: 5}, lane.ResultCancelled},
+		{"cancelled at the deadline", jobPlan{reached: 5}, lane.ResultCancelled},
+		{"failed", jobPlan{runs: time.Minute, fails: true, reached: 5}, lane.ResultFailed},
+		{"left running, and done later", jobPlan{runs: 20 * time.Minute, describes: func(time.Duration) bool { return false }}, lane.ResultFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(queued(lane.Transfer, replaced(rows(1, 10, activity, freshAge), of(runA, row(3, activity, freshAge)))))
+			f.jobs = []jobPlan{tc.job}
+			l := auto(f)
+			if r := afterQuiet(t, l, f); r.Result != tc.want {
+				t.Fatalf("first job = %q, want %s", r.Result, tc.want)
+			}
+			f.park(lane.Transfer, of(runA, row(11, activity, freshAge)))
+			tick(t, l, f, 30*time.Second)
+			if r := tick(t, l, f, 20*time.Minute); r.Plan.Action != refresh(lane.Transfer, runA) {
+				t.Errorf("runA parked again: action = %+v, want its refresh", r.Plan.Action)
+			}
+		})
+	}
+}
+
+func TestRowsAnUnfinishedJobLeftAreNotRemembered(t *testing.T) {
+	f := newFake(queued(lane.Transfer, replaced(rows(1, 10, activity, freshAge), of(runA, row(6, activity, freshAge)))))
+	f.jobs = []jobPlan{{reached: 5}}
+	l := auto(f)
+	afterQuiet(t, l, f)
+	f.park(lane.Transfer, of(runA, row(11, activity, freshAge)))
+	tick(t, l, f, 30*time.Second)
+	if r := tick(t, l, f, 10*time.Minute); r.Plan.Action != merge(lane.Transfer, 6, 11, 6) {
+		t.Errorf("action = %+v, want a merge of all six rows: no job merged runA's", r.Plan.Action)
+	}
+}
+
+// policy.md:122, R6: the entry is dropped after 24 h, also while the queue stays blocked behind the job's last rows.
+func TestAnUnfinishedJobsRunsAreRememberedOnlyOnce(t *testing.T) {
+	f := newFake(queued(lane.Transfer, replaced(rows(1, 10, activity, freshAge), of(runA, row(7, activity, freshAge)))))
+	f.jobs = []jobPlan{{reached: 5}, {reached: 7}}
+	l := auto(f)
+	afterQuiet(t, l, f)
+	tick(t, l, f, 30*time.Second)
+	tick(t, l, f, 30*time.Second)
+	if r := tick(t, l, f, 23*time.Hour); !reflect.DeepEqual(r.Plan.Escalations, escalate(transferQ, lane.EscalateMergeFailed, 3)) {
+		t.Fatalf("after two cancels: escalations %v, want merge-failed", r.Plan.Escalations)
+	}
+
+	f.queue(lane.Transfer).rows = nil
+	f.park(lane.Transfer, of(runA, row(11, activity, -25*time.Hour)))
+	tick(t, l, f, 2*time.Hour)
+	if r := tick(t, l, f, 10*time.Minute); r.Plan.Action != merge(lane.Transfer, 11, 11, 1) {
+		t.Errorf("runA parked again 25 h after the job: action = %+v, want a merge", r.Plan.Action)
+	}
+}
+
 // execute.md:70: "| No successful Describe within 5 min of our call | No cancel: `failed`, `NotBefore = +5 min` |"; execute.md:233, test 8.
 func TestAJobNeverDescribedFailsWithoutACancel(t *testing.T) {
 	f := newFake(queued(lane.Transfer, rows(1, 10, activity, freshAge)))

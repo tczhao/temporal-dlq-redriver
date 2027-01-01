@@ -22,6 +22,13 @@ type outcome struct {
 	pause  bool
 }
 
+// unfinished is a merge of ours that failed or was cancelled. Its job may have
+// merged some of the rows, and one we lost sight of may still be merging.
+type unfinished struct {
+	rows []Row
+	last map[Category]int64
+}
+
 func (l *Lane) act(ctx context.Context, in Input, a Action) Result {
 	if l.w == nil {
 		return ""
@@ -46,6 +53,9 @@ func (l *Lane) merge(ctx context.Context, in Input, a Action) Result {
 	case o.counts:
 		q.Failures, q.FailedMax = q.Failures+1, a.Max
 	}
+	if o.result == ResultFailed || o.result == ResultCancelled {
+		q.unfinished = &unfinished{rows: covered(in, a), last: lasts(in)}
+	}
 	if o.pause {
 		q.NotBefore = now.Add(pause)
 	}
@@ -53,6 +63,28 @@ func (l *Lane) merge(ctx context.Context, in Input, a Action) Result {
 		q.PaceUntil = now.Add(l.o.Config.CleanupPause)
 	}
 	return o.result
+}
+
+// settle remembers the runs of the rows an unfinished merge did get through:
+// the server moves min past each batch once it is merged.
+func (l *Lane) settle(q *Queue) {
+	if q.unfinished == nil {
+		return
+	}
+	var merged, left []Row
+	for _, r := range q.unfinished.rows {
+		if r.ID < q.Min {
+			merged = append(merged, r)
+		} else {
+			left = append(left, r)
+		}
+	}
+	l.repeat = remember(l.input(), merged, q.unfinished.last, l.now())
+	if len(left) == 0 {
+		q.unfinished = nil
+		return
+	}
+	q.unfinished = &unfinished{rows: left, last: q.unfinished.last}
 }
 
 func (l *Lane) job(ctx context.Context, q *Queue, a Action) outcome {

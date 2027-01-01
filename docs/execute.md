@@ -85,7 +85,7 @@ The `result` label values are listed once, in [operate.md](operate.md#what-the-l
 | Outcome | Effect |
 |---|---|
 | `ok` | Each run with rows in `[Min, Max]` and no live repeat entry gets `{merged, now, Last of every in-scope queue, OldestDue}`, `OldestDue` being its oldest visibility_time in the range. A live entry is never overwritten, and its `At` and `Last` never move. Failures reset to 0 |
-| `failed`, `cancelled` | `Failures + 1`, `FailedMax = Max`, except a cancel on a bad G1 reading, which counts nothing. Two in a row: policy escalates `merge-failed` until min passes `FailedMax`, which resets failures |
+| `failed`, `cancelled` | `Failures + 1`, `FailedMax = Max`, except a cancel on a bad G1 reading, which counts nothing. Two in a row: policy escalates `merge-failed` until min passes `FailedMax`, which resets failures. The job may have merged part of its range, and may still be running, so as each ListQueues shows min past more of its rows, their runs are remembered as after `ok`, with the `Last` the job was planned on |
 | Any, with `Cleanup` | `PaceUntil = +5 min` (`--cleanup-pause`): the queue holds `pace`, not `job` |
 
 **How success is verified.** The job reports COMPLETED up to our max, and the next ListQueues shows min past it. Whether each workflow then made progress is not observed; a run that fails again re-parks, and the repeat rules take it from there.
@@ -238,6 +238,7 @@ Through the public act step and `drain`, with a fake `Writer`, a fake `Reader` a
 6. Still RUNNING at the deadline: exactly one CancelDLQJob with no Describe before it, also while Describe fails; `cancelled`; failure counted. A first successful Describe later than StartTime moves the deadline to 5 min after it.
 7. A bad G1 reading during the wait: one CancelDLQJob; `cancelled`; no failure counted.
 8. Describe never answers: no cancel; `failed`; `NotBefore` 5 min ahead.
+8a. A job that ends `failed` or `cancelled`: the runs of the rows min has passed enter the repeat map, each row once, also when the job finishes after the lane gave up on it; the runs of the rows left don't.
 9. `Canceled=false` with Describe failing: `ok` when the next ListQueues shows min past `Max`, `failed` otherwise.
 10. FAILED twice in a row leads to `merge-failed` in `Decide`; min past `FailedMax` resets failures.
 11. A job with `Cleanup` ends `ok`, `failed` or `cancelled`: `PaceUntil` 5 min ahead each time, held `pace`, not `job`.
