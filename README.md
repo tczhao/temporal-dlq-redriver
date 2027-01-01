@@ -25,7 +25,7 @@ It starts a throwaway Temporal cluster, takes the matching service down while a 
 
 ```
 15 seconds later the cluster is healthy and the worker is polling, but order-42 is RUNNING.
-{"msg":"connected","mode":"auto","server_version":"1.32.3"}
+{"msg":"connected","mode":"auto","server_version":"1.33.0"}
 {"msg":"queue","task_category":"transfer","in_scope":true,"rows":1,"age":"23s"}
 {"msg":"action","mode":"auto","action":"merge","task_category":"transfer","rows":1,"result":"ok"}
 order-42 is COMPLETED: the worker got the task the DLQ was holding.
