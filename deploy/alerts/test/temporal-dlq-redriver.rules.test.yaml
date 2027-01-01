@@ -66,3 +66,74 @@ tests:
       - eval_time: 83m
         alertname: TemporalDLQHeld
         exp_alerts: []
+
+  # The server creates dlq_writes when a history host first parks a task, so
+  # the series starts at 1 and increase() sees no change.
+  - name: a history host's first park fires while the lane is down, and resolves
+    interval: 30s
+    input_series:
+      - series: 'dlq_writes{task_category="transfer", instance="history-0"}'
+        values: '_x120 1x900'
+    alert_rule_test:
+      - eval_time: 79m
+        alertname: TemporalDLQNewParksNotCleared
+        exp_alerts: []
+      - eval_time: 81m
+        alertname: TemporalDLQNewParksNotCleared
+        exp_alerts: &new_parks
+          - exp_labels:
+              severity: warning
+              task_category: transfer
+            exp_annotations:
+              summary: New parks not cleared
+      - eval_time: 430m
+        alertname: TemporalDLQNewParksNotCleared
+        exp_alerts: *new_parks
+      - eval_time: 445m
+        alertname: TemporalDLQNewParksNotCleared
+        exp_alerts: []
+
+  - name: a first park on a history host that is gone again still fires
+    interval: 30s
+    input_series:
+      - series: 'dlq_writes{task_category="transfer", instance="history-0"}'
+        values: '_x120 1x20 stale'
+    alert_rule_test:
+      - eval_time: 200m
+        alertname: TemporalDLQNewParksNotCleared
+        exp_alerts: *new_parks
+
+  - name: a later park on the same host fires, and the count from before it does not
+    interval: 30s
+    input_series:
+      - series: 'dlq_writes{task_category="transfer", instance="history-0"}'
+        values: '3x900 4x300'
+    alert_rule_test:
+      - eval_time: 440m
+        alertname: TemporalDLQNewParksNotCleared
+        exp_alerts: []
+      - eval_time: 480m
+        alertname: TemporalDLQNewParksNotCleared
+        exp_alerts: *new_parks
+
+  - name: a first park the lane has cleared stays silent
+    interval: 30s
+    input_series:
+      - series: 'dlq_writes{task_category="transfer", instance="history-0"}'
+        values: '_x120 1x400'
+      - series: 'temporal_dlq_rows{task_category="transfer"}'
+        values: '0x120 1x25 0x375'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: TemporalDLQNewParksNotCleared
+        exp_alerts: []
+
+  - name: a first park in an out-of-scope category stays silent
+    interval: 30s
+    input_series:
+      - series: 'dlq_writes{task_category="outbound", instance="history-0"}'
+        values: '_x120 1x400'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: TemporalDLQNewParksNotCleared
+        exp_alerts: []

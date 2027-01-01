@@ -1,9 +1,18 @@
 groups:
   - name: temporal-dlq-redriver
     rules:
-      # Use dlq_writes_total where the server's metrics reporter adds the suffix.
+      # Use dlq_writes_total where the server's metrics reporter adds the suffix,
+      # in all three places.
       - alert: TemporalDLQNewParksNotCleared
-        expr: sum by (task_category) (increase(dlq_writes{task_category=~"transfer|timer|visibility"}[6h] offset 20m)) > 0 unless on (task_category) max by (task_category) (temporal_dlq_rows) == 0
+        # A history host's first park creates its series at 1, which increase()
+        # does not count: the second half finds series that are new in the window.
+        expr: >-
+          (
+          sum by (task_category) (increase(dlq_writes{task_category=~"transfer|timer|visibility"}[6h] offset 20m)) > 0
+          or
+          sum by (task_category) (last_over_time(dlq_writes{task_category=~"transfer|timer|visibility"}[6h] offset 20m) unless dlq_writes offset 6h20m) > 0
+          )
+          unless on (task_category) max by (task_category) (temporal_dlq_rows) == 0
         labels:
           severity: warning
         annotations:
