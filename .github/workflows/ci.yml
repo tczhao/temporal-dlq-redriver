@@ -26,6 +26,10 @@ jobs:
         run: |
           unformatted="$(gofmt -l .)"
           if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+      - name: the build images use go.mod's Go version
+        run: |
+          go="$(sed -n 's/^go //p' go.mod)"
+          ! grep -noE 'golang:[0-9.]+' Dockerfile examples/demo/compose.yaml | grep -vE ":golang:${go//./\\.}$"
       - name: vet
         run: go vet ./...
       - name: test
@@ -49,6 +53,6 @@ jobs:
           echo "$out" | grep -A1 'imagePullSecrets:' | grep -q 'name: "ghcr"'
           ! helm template deploy/chart | grep -q 'imagePullSecrets:'
       - name: promtool
-        run: docker run --rm -v "$PWD/deploy/alerts:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 check rules /rules/temporal-dlq-redriver.rules.yaml
+        run: docker run --rm -v "$PWD/deploy/alerts:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c check rules /rules/temporal-dlq-redriver.rules.yaml
       - name: promtool test
-        run: docker run --rm -v "$PWD/deploy/alerts:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 test rules /rules/test/temporal-dlq-redriver.rules.test.yaml
+        run: docker run --rm -v "$PWD/deploy/alerts:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c test rules /rules/test/temporal-dlq-redriver.rules.test.yaml
