@@ -1,7 +1,7 @@
 version: 2
 
-# One pull request a week for everything, so one e2e run covers it. CI does not
-# run e2e on a pull request: dispatch it on the branch before merging.
+# One pull request a week for everything, so one e2e run covers it.
+# dependabot-merge.yml runs that and merges.
 multi-ecosystem-groups:
   dependencies:
     schedule:
