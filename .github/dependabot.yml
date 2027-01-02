@@ -1,17 +1,16 @@
 version: 2
 
-# One pull request a week for everything, so one e2e run covers it.
-# dependabot-merge.yml runs that and merges.
-multi-ecosystem-groups:
-  dependencies:
-    schedule:
-      interval: weekly
-
+# One pull request a week per ecosystem. dependabot-merge.yml runs e2e on each
+# and merges it. Not a multi-ecosystem group: Dependabot left that group's open
+# pull request as it was when asked to rebase it, then to recreate it (#21).
 updates:
   - package-ecosystem: gomod
     directory: /
-    patterns: ["*"]
-    multi-ecosystem-group: dependencies
+    schedule:
+      interval: weekly
+    groups:
+      modules:
+        patterns: ["*"]
     allow:
       - dependency-type: all
     ignore:
@@ -21,13 +20,19 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
-    patterns: ["*"]
-    multi-ecosystem-group: dependencies
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
 
   - package-ecosystem: docker
     directory: /
-    patterns: ["*"]
-    multi-ecosystem-group: dependencies
+    schedule:
+      interval: weekly
+    groups:
+      images:
+        patterns: ["*"]
     ignore:
       # A new Go minor is a step to take by hand, with go.mod.
       - dependency-name: golang
@@ -35,8 +40,11 @@ updates:
 
   - package-ecosystem: docker-compose
     directories: [/test/e2e, /examples/demo]
-    patterns: ["*"]
-    multi-ecosystem-group: dependencies
+    schedule:
+      interval: weekly
+    groups:
+      compose-images:
+        patterns: ["*"]
     ignore:
       - dependency-name: golang
         update-types: [version-update:semver-major, version-update:semver-minor]
