@@ -90,11 +90,10 @@ Every adopter starts with a backlog, so drain and the age exemptions are product
 
 ## Open
 
-- Trademark check on "Temporal" in the name before the repo goes public.
+- Trademark check on "Temporal" in the name. The repo is already public.
 - Whether to ask the Temporal maintainers to take it upstream.
 - The lowest supported server minor: the first with the DLQ job APIs. Unverified.
 - Passive (standby) namespaces: whether their parked tasks merge the same way. Unverified.
-- The server's park counter is `dlq_writes` or `dlq_writes_total` depending on the metrics reporter. Unverified; the example alert documents both.
 
 ## Out of scope
 

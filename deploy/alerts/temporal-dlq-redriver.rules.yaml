@@ -1,8 +1,8 @@
 groups:
   - name: temporal-dlq-redriver
     rules:
-      # Use dlq_writes_total where the server's metrics reporter adds the suffix,
-      # in all three places.
+      # A server on the OpenTelemetry metrics framework adds _total: use
+      # dlq_writes_total there, in all three places, or this never fires.
       - alert: TemporalDLQNewParksNotCleared
         # A history host's first park creates its series at 1, which increase()
         # does not count: the second half finds series that are new in the window.

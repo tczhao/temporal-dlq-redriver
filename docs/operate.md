@@ -124,7 +124,7 @@ To cut a release:
 | `task_dlq_failures` counter | | tasks that failed to reach the DLQ and keep retrying in memory | `metric_defs.go:826-829` |
 | `task_errors` counter | | unexpected task errors | `metric_defs.go:818-821` |
 
-The exported name of `dlq_writes` is `dlq_writes` or `dlq_writes_total` depending on the metrics reporter (unverified); the example alert covers both. Nothing reports row age or our actions.
+Prometheus sees this counter as `dlq_writes` on the server's default metrics framework. With `framework: opentelemetry` it is `dlq_writes_total`, unless `withoutCounterSuffix: true` is set (`common/metrics/opentelemetry_provider.go:71-72`, the same in 1.30 to 1.33). The example alert uses `dlq_writes`, so it never fires on a server that adds the suffix until you change the name. Nothing reports row age or our actions.
 
 ### What the lane emits
 
@@ -157,7 +157,7 @@ Five rules ship in `deploy/alerts/` as an example Prometheus rule file. They ass
 
 | # | Alert | Expression | For | Why |
 |---|---|---|---|---|
-| 1 | New parks not cleared | `(sum by (task_category) (increase(dlq_writes{task_category=~"transfer\|timer\|visibility"}[6h] offset 20m)) > 0 or sum by (task_category) (last_over_time(dlq_writes{task_category=~"transfer\|timer\|visibility"}[6h] offset 20m) unless dlq_writes offset 6h20m) > 0) unless on (task_category) max by (task_category) (temporal_dlq_rows) == 0` | | Parks between 6 h 20 min and 20 min ago, and the queue is not reported empty. Built from the server's counter, so it fires even when the lane is down. A history host creates its series when it first parks a task, at 1, and `increase()` sees no change in that: the half after `or` finds series that are new in the window. Use `dlq_writes_total` where the reporter adds the suffix, in all three places. In-scope categories only: the server labels the others `outbound`, `replication` and so on, while the lane reports them as `other`, so they could never join. Their parks reach a person through alert 3 (`odd`), or alert 4 while the lane is down |
+| 1 | New parks not cleared | `(sum by (task_category) (increase(dlq_writes{task_category=~"transfer\|timer\|visibility"}[6h] offset 20m)) > 0 or sum by (task_category) (last_over_time(dlq_writes{task_category=~"transfer\|timer\|visibility"}[6h] offset 20m) unless dlq_writes offset 6h20m) > 0) unless on (task_category) max by (task_category) (temporal_dlq_rows) == 0` | | Parks between 6 h 20 min and 20 min ago, and the queue is not reported empty. Built from the server's counter, so it fires even when the lane is down. A history host creates its series when it first parks a task, at 1, and `increase()` sees no change in that: the half after `or` finds series that are new in the window. On a server that uses the OpenTelemetry metrics framework, use `dlq_writes_total` in all three places ([names](#what-the-server-already-emits)). In-scope categories only: the server labels the others `outbound`, `replication` and so on, while the lane reports them as `other`, so they could never join. Their parks reach a person through alert 3 (`odd`), or alert 4 while the lane is down |
 | 2 | Old rows | `max(temporal_dlq_escalated_rows{reason="old"}) > 0 and on () max(temporal_dlq_info{mode="auto"}) > 0` | 10m | The lane handed rows over at the cutoff. Gated on the configured mode being auto, because in dry-run every row ages into `old`; a version-forced dry-run still fires it |
 | 3 | Needs a person | `max by (reason) (temporal_dlq_escalated_rows{reason!="old"}) > 0` | 30m | `repeat`, `merge-failed` or `odd` rows |
 | 4 | Lane down | `time() - max(temporal_dlq_last_probe_timestamp_seconds) > 900 or max(up{job="temporal-dlq-redriver"}) == 0 or absent(up{job="temporal-dlq-redriver"})` | 1m | No good probe for 15 min, or the target is down or gone. A job wait is about 5 min, and just under 10 when the first successful Describe comes late, so 15 min leaves a clear margin |
@@ -171,7 +171,7 @@ Age counts from a task's creation or due time, so alert 2 fires no later than 6 
 
 Every adopter starts with one. In auto, visibility rows and timer cleanup rows drain on their own at any age; the rest needs a person.
 
-1. See what is there, counts only: `temporal-dlq-redriver plan`. Per queue: rows, front age, rows per task type, escalations.
+1. See what is there, counts only: `temporal-dlq-redriver plan`. Per queue: rows, front age, escalations. For rows per task type: `temporal-dlq-redriver drain --category <id> --through <message-id>`. Without `--write` it merges nothing. It counts at most the first 1,000 rows up to that ID; an ID above the queue's last one means the last one.
 2. If you need IDs, read with your own access and keep the file local; never paste workflow IDs into tickets or chat: `tdbg dlq --dlq-version v2 read --dlq-type <id> --max-message-count 100 --output-filename <local file>`.
 3. Decide per queue:
 
@@ -312,7 +312,7 @@ The same comparison, between v1.32.3 and v1.33.0:
 
 | Option | Cost |
 |---|---|
-| **`dlq_writes` 20 min old, unless the lane reports the queue empty (chosen)** | Depends on the server's metrics being scraped; the exported name varies by reporter |
+| **`dlq_writes` 20 min old, unless the lane reports the queue empty (chosen)** | Depends on the server's metrics being scraped; the exported name varies by metrics framework |
 | The lane's rows alone | Silent whenever the lane is down, which is when it matters |
 | `dlq_writes` alone | Fires on every park, including those the lane heals |
 
@@ -386,7 +386,7 @@ Chart: `helm template` renders one replica, Recreate, `automountServiceAccountTo
 
 | Item | Estimate |
 |---|---|
-| Series per cluster | about 30 lane series plus up to tens of admin-error series and about 45 Go runtime and process series |
+| Series per cluster | about 30 lane series plus up to tens of admin-error series. No Go runtime or process series |
 | Log volume | one line per change, a few KB a day |
 | Resources | about 20m CPU and 64Mi memory requested |
 | e2e wall time | about 19 min on Postgres and 10 min on Cassandra (measured) |
@@ -396,4 +396,3 @@ Chart: `helm template` renders one replica, Recreate, `automountServiceAccountTo
 - Anything relevant that changed between 1.30.4, the source these docs cite, and 1.30.8: the DLQ job workflow, DescribeDLQJob, CancelDLQJob, RefreshWorkflowTasks, DescribeCluster and DeepHealthCheck.
 - Job duration and transactions per 500-row job, at normal and slowed database speed, on both backends.
 - Whether a refreshed run's leftover rows are benign for every transfer and timer type the harness can produce.
-- The exported name of `dlq_writes` under each metrics reporter.
