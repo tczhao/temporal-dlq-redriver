@@ -5,6 +5,9 @@ metadata:
   name: {{ .Release.Name }}
   labels:
     {{- include "temporal-dlq-redriver.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
 spec:
   # The example lane-down alert matches job="temporal-dlq-redriver", whatever the release name.
   jobLabel: app.kubernetes.io/name

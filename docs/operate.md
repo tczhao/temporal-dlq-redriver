@@ -80,7 +80,9 @@ The repo ships an image, `ghcr.io/tczhao/temporal-dlq-redriver`, built from `Doc
 | `imagePullSecrets` | none | Names of existing docker-registry Secrets, for pulling the image from a private registry |
 | `tls.ca`, `tls.cert`, `tls.key`, `tokenFile` | none | File names in that Secret, passed as `--tls-ca`, `--tls-cert`, `--tls-key`, `--token-file` |
 | `extraArgs` | none | Any other flag, after the ones above |
+| `nodeSelector`, `tolerations`, `affinity` | none | The pod's fields of the same name |
 | `metricsPort` | 9090 | `--metrics-addr` and the Service port |
+| `serviceMonitor.labels` | none | Extra labels on the ServiceMonitor, for a Prometheus that selects by label; kube-prometheus-stack wants `release: <its release name>` by default |
 
 No Role or RoleBinding. The chart creates no Secret. Pod security: `runAsNonRoot` (the image's user is distroless `nonroot`, 65532), `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`. Requests 20m CPU and 64Mi memory, limit 128Mi; measure and adjust.
 

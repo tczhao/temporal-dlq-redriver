@@ -31,10 +31,17 @@ resources:
   limits:
     memory: 128Mi
 
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
 metricsPort: 9090
 
 serviceMonitor:
   enabled: false
+  # Added to the ServiceMonitor, for a Prometheus that selects them by label:
+  # kube-prometheus-stack wants release: <its release name> by default.
+  labels: {}
 
 networkPolicy:
   enabled: false

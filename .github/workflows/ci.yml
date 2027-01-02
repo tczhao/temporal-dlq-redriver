@@ -52,6 +52,14 @@ jobs:
           out="$(helm template deploy/chart --set 'imagePullSecrets={ghcr}')"
           echo "$out" | grep -A1 'imagePullSecrets:' | grep -q 'name: "ghcr"'
           ! helm template deploy/chart | grep -q 'imagePullSecrets:'
+      - name: scheduling options and ServiceMonitor labels render
+        run: |
+          out="$(helm template deploy/chart --set 'nodeSelector.pool=ops,tolerations[0].key=ops,affinity.nodeAffinity.a=b' --set serviceMonitor.enabled=true,serviceMonitor.labels.release=prometheus)"
+          echo "$out" | grep -A1 '^      nodeSelector:' | grep -q '^        pool: ops'
+          echo "$out" | grep -A1 '^      tolerations:' | grep -q '^        - key: ops'
+          echo "$out" | grep -A1 '^      affinity:' | grep -q '^        nodeAffinity:'
+          echo "$out" | grep -A6 '^kind: ServiceMonitor' | grep -q '^    release: prometheus'
+          ! helm template deploy/chart --set serviceMonitor.enabled=true | grep -E 'nodeSelector|tolerations|affinity|release:'
       - name: promtool
         run: docker run --rm -v "$PWD/deploy/alerts:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c check rules /rules/temporal-dlq-redriver.rules.yaml
       - name: promtool test
