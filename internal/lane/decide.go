@@ -241,10 +241,15 @@ func recent(in Input, t time.Time) bool {
 }
 
 func RecordMerge(in Input, merge Action, now time.Time) map[RunKey]RepeatEntry {
-	last := lasts(in)
+	return remember(in, covered(in, merge), lasts(in), now)
+}
+
+// remember adds the runs of merged rows. last is each queue's last ID when the
+// merge was planned: a row above it parked after.
+func remember(in Input, merged []Row, last map[Category]int64, now time.Time) map[RunKey]RepeatEntry {
 	out := make(map[RunKey]RepeatEntry, len(in.Repeat))
 	maps.Copy(out, in.Repeat)
-	for run, due := range oldestDue(in, merge) {
+	for run, due := range oldestDue(merged) {
 		if _, ok := live(in, run, now); !ok {
 			out[run] = RepeatEntry{Kind: Merged, At: now, Last: last, OldestDue: due}
 		}
@@ -252,17 +257,26 @@ func RecordMerge(in Input, merge Action, now time.Time) map[RunKey]RepeatEntry {
 	return out
 }
 
-func oldestDue(in Input, m Action) map[RunKey]time.Time {
-	due := map[RunKey]time.Time{}
+func covered(in Input, m Action) []Row {
+	var rows []Row
 	for _, q := range in.Queues {
 		if !q.InScope || q.Category != m.Category {
 			continue
 		}
 		for _, r := range q.Range {
-			d, seen := due[r.Run]
-			if r.ID >= m.Min && r.ID <= m.Max && (!seen || r.VisibilityTime.Before(d)) {
-				due[r.Run] = r.VisibilityTime
+			if r.ID >= m.Min && r.ID <= m.Max {
+				rows = append(rows, r)
 			}
+		}
+	}
+	return rows
+}
+
+func oldestDue(rows []Row) map[RunKey]time.Time {
+	due := map[RunKey]time.Time{}
+	for _, r := range rows {
+		if d, seen := due[r.Run]; !seen || r.VisibilityTime.Before(d) {
+			due[r.Run] = r.VisibilityTime
 		}
 	}
 	return due

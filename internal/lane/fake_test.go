@@ -55,6 +55,7 @@ type jobPlan struct {
 	fails     bool                         // ends FAILED rather than COMPLETED
 	describes func(age time.Duration) bool // whether DescribeDLQJob answers at this job age; always when nil
 	badAfter  time.Duration                // DeepHealthCheck is NOT_SERVING while the job runs past this age; never when 0
+	reached   int64                        // the last row ID it merges when it doesn't complete
 }
 
 type job struct {
@@ -90,8 +91,8 @@ func (j *job) merged(t time.Time) int64 {
 	return min(j.rows, j.rows*int64(t.Sub(j.start))/int64(j.runs))
 }
 
-// fake is one cluster's DLQ behind the lane's Reader and Writer. A completed
-// job deletes its rows. Rows come back without a namespace answer, as admin
+// fake is one cluster's DLQ behind the lane's Reader and Writer. A job deletes
+// the rows it merged. Rows come back without a namespace answer, as admin
 // returns them.
 type fake struct {
 	clock    *clock
@@ -142,8 +143,12 @@ func (f *fake) record(c call) error {
 	f.clock.t = f.clock.t.Add(f.delay[c.method])
 	c.at = f.clock.t
 	f.calls = append(f.calls, c)
-	if j := f.job; j != nil && j.state(f.clock.t) == lane.JobCompleted {
-		j.queue.rows = slices.DeleteFunc(j.queue.rows, func(r lane.Row) bool { return r.ID <= j.max })
+	if j := f.job; j != nil {
+		done := j.reached
+		if j.state(f.clock.t) == lane.JobCompleted {
+			done = j.max
+		}
+		j.queue.rows = slices.DeleteFunc(j.queue.rows, func(r lane.Row) bool { return r.ID <= done })
 	}
 	return f.errs[c.method]
 }

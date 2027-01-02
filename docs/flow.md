@@ -111,7 +111,7 @@ Blocked is the only escalated state. It clears itself when the rows leave; there
 | State | Meaning | Next |
 |---|---|---|
 | parked | Rows in the DLQ, not acted on | merged; escalated `old` or `odd` when it reaches the front |
-| merged | Our merge covered its rows while it had no live entry; in the repeat map for 24 h. A later merge of its rows leaves the entry as it is | done; refreshed (parks again in transfer or timer); escalated `repeat` (parks again in visibility) or `old` (parks again with its oldest visibility_time past the cutoff) |
+| merged | Our merge covered its rows while it had no live entry, or got through them before it failed or was cancelled; in the repeat map for 24 h. A later merge of its rows leaves the entry as it is | done; refreshed (parks again in transfer or timer); escalated `repeat` (parks again in visibility) or `old` (parks again with its oldest visibility_time past the cutoff) |
 | refreshed | One RefreshWorkflowTasks returned ok, or NotFound while its namespace exists (the run is gone). Its rows that predate the refresh merge at any age, in every category | done; escalated `repeat` (parks again within 24 h) |
 | escalated | A person decides | leaves when its rows leave the DLQ |
 

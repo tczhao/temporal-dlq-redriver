@@ -114,7 +114,7 @@ So at the default attempts, outages from about 76 min to about 5 h 45 min heal o
 
 | # | Rule | Why |
 |---|---|---|
-| R1 | First park, fresh: merge with its queue. A merge `ok` adds `{merged, At, Last, OldestDue}` only for runs with no live entry; a live entry is never overwritten, and its `At` and `Last` never move | The cheap, front-of-queue path. A refreshed run whose leftover rows merge must not loop merge, refresh, merge |
+| R1 | First park, fresh: merge with its queue. A merge `ok`, or the part an unfinished job got through, adds `{merged, At, Last, OldestDue}` only for runs with no live entry; a live entry is never overwritten, and its `At` and `Last` never move | The cheap, front-of-queue path. A refreshed run whose leftover rows merge must not loop merge, refresh, merge |
 | R2 | A run parked again in transfer or timer within 24 h after our merge: refresh once, unless its `OldestDue` is at or past the cutoff, then stop, `old`; the merge waits | Merging the same failing task again restarts a full retry cycle; refresh rebuilds the run from mutable state. A merged row gets a new visibility_time, so `OldestDue` keeps the run's real age |
 | R3 | Parked again, in any category, within 24 h after our refresh, or the refresh failed: stop, `repeat` | Both automatic tools are spent |
 | R4 | A run parked again in visibility within 24 h after our merge: stop, `repeat` | Visibility rows are age-exempt, so without this a broken visibility store loops merge, re-park, merge |

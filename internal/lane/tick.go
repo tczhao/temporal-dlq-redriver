@@ -195,6 +195,7 @@ func (l *Lane) reconcile(listed []Queue) {
 		q.LastMovedAt = now
 		if p, seen := prev[q.Name]; seen {
 			q = carry(q, p)
+			l.settle(&q)
 		}
 		l.queues = append(l.queues, q)
 	}
@@ -202,6 +203,7 @@ func (l *Lane) reconcile(listed []Queue) {
 
 func carry(q, p Queue) Queue {
 	q.Failures, q.FailedMax, q.NotBefore, q.PaceUntil = p.Failures, p.FailedMax, p.NotBefore, p.PaceUntil
+	q.unfinished = p.unfinished
 	if q.Last == p.Last {
 		q.LastMovedAt = p.LastMovedAt
 	}

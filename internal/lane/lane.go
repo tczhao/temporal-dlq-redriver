@@ -125,6 +125,9 @@ type Queue struct {
 	// PaceUntil is the cleanup pause. It is kept apart from NotBefore so the
 	// lane's own pacing holds pace, which alert 5 leaves out, not job.
 	PaceUntil time.Time
+	// unfinished is set while our last merge here, one that didn't end ok, has
+	// rows min hasn't passed.
+	unfinished *unfinished
 	// rangeFailed says the failed read to retry is the range read, not the
 	// front read.
 	rangeFailed bool
